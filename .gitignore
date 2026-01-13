@@ -1,0 +1,32 @@
+# --- Composer ---
+/vendor/
+vendor/
+composer.lock
+
+# --- Tests & Code Quality ---
+.phpunit.result.cache
+.phpunit.cache/
+.pest_tracker
+/build/
+/coverage/
+.php-cs-fixer.cache
+
+# --- IDE & OS ---
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# --- Laravel Specific (si Testbench génère des fichiers) ---
+.env
+.env.backup
+/storage/*.log
+/storage/framework/
+/storage/app/public/
+
+# --- Local Development ---
+node_modules/
+npm-debug.log
+yarn-error.log
