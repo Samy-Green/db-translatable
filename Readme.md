@@ -1,148 +1,166 @@
-# Laravel Eloquent Traits
+/\*\*
 
-Une collection de traits Eloquent robustes et configurables pour automatiser les tâches répétitives de vos modèles Laravel : gestion des médias (compression, miniatures, nettoyage), slugs uniques et identifiants UUID.
+- Ce fichier contient le contenu Markdown du README pour le package DB-Translatable.
+- Utile pour l'affichage dynamique dans une interface ou un outil de documentation.
+  \*/
+
+export const readmeMarkdown = `# DB-Translatable
+
+**DB-Translatable** est une solution robuste et performante pour gérer les traductions de vos modèles Eloquent dans des tables dédiées. Contrairement au stockage JSON, cette approche permet des recherches SQL natives, un typage strict et une intégrité référentielle totale.
+
+Le package respecte strictement les conventions **snake_case** et **lowercase** pour une compatibilité parfaite avec les outils comme Prisma ou les standards de bases de données modernes.
 
 ## 🚀 Installation
 
-Installez le package via Composer :
+1. **Installer via Composer** :
 
-```bash
-composer require bouleluciole/laravel-eloquent-traits
-```
+   ```bash
+   composer require bouleluciole/db-translatable
+   ```
 
-Le package nécessite PHP 8.2+ et Laravel 11.0+. Les fonctionnalités d'image dépendent de `intervention/image` (v3).
+2. **Publier la configuration** :
+   ```bash
+   php artisan vendor:publish --tag=db-translatable-config
+   ```
 
-## 🛠 Fonctionnalités
+> **Note :** Le package utilise le _Laravel Auto-Discovery_. Le Service Provider est enregistré automatiquement via les métadonnées du `composer.json`.
 
-### 1. Compression d'Images (`CompressImage`)
+## ⚙️ Configuration
 
-Compresse intelligemment vos images au format WebP pour économiser de l'espace disque tout en préservant la qualité.
+Le fichier `config/db-translatable.php` centralise le comportement du package :
 
 ```php
-use DbTranslatable\Traits\CompressImage;
+return [
+    'tables' => [
+        'suffix' => '_translations', // Nom de table : posts -> post_translations
+        'locale_column' => 'locale',  // Nom de la colonne de langue
+        'foreign_key' => null,        // Auto-calculé (ex: post_id) si null
+    ],
+    'locale' => [
+        'fallback' => 'en',           // Langue de secours
+        'use_fallback' => true,       // Utiliser le fallback si trad manquante
+        'strict' => false,            // Si true, lance une exception si trad manquante
+    ],
+    'eloquent' => [
+        'autoload' => true,           // Eager-load automatique des traductions
+        'dynamic_access' => true,     // $model->title accède directement à la trad
+    ],
+    'cache' => [
+        'enabled' => true,            // Cache de requêtes activé
+        'ttl' => 3600,                // Durée de vie du cache (secondes)
+    ]
+];
+```
+
+## 📖 Utilisation Standard
+
+### 1. Préparer le modèle parent
+
+Ajoutez le trait `HasTranslations` et listez les attributs à déporter dans la table de traduction via la propriété `$translatable`.
+
+```php
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use DbTranslatable\Concerns\HasTranslations;
 
 class Post extends Model
 {
-    use CompressImage;
+    use HasTranslations;
 
-    // Champs à compresser (clé => disque ou simplement valeur si disque par défaut)
-    protected $compressibleImageFields = [
-        'photo_path' => 'public',
-        'avatar'
-    ];
-
-    // Taille maximale autorisée en Ko (défaut: 500)
-    protected $imageCompressionMaxSize = 800;
+    // Ces colonnes seront gérées dans la table 'post_translations'
+    public array $translatable = ['title', 'content', 'slug'];
 }
 ```
 
-### 2. Génération de Miniatures (`GeneratesThumbnail`)
+### 2. Générer l'infrastructure automatiquement
 
-Génère automatiquement des thumbnails WebP lors de la sauvegarde. Supporte les fichiers locaux et les URLs distantes.
+Le package analyse votre modèle pour créer les fichiers nécessaires avec les bons types d'identifiants (BigInt, UUID, ULID).
+
+**Générer la migration :**
+
+```bash
+php artisan make:translation-migration Post
+```
+
+**Générer le modèle de traduction :**
+
+```bash
+php artisan make:translation-model Post
+```
+
+## 🔍 Scopes de recherche (Querying)
+
+Rechercher dans les traductions devient aussi simple qu'une requête classique grâce aux "Smart Scopes".
 
 ```php
-use DbTranslatable\Traits\GeneratesThumbnail;
+// Rechercher par titre traduit (locale actuelle)
+$posts = Post::whereT('title', 'Bonjour')->get();
 
-class Photo extends Model
-{
-    use GeneratesThumbnail;
+// Utilisation du "Smart Scope"
+// (détecte automatiquement si la colonne est dans la table principale ou de traduction)
+$posts = Post::whereSmart('title', 'LIKE', '%Laravel%')
+             ->whereSmart('status', 'published')
+             ->get();
 
-    protected $thumbnailConfig = [
-        [
-            'source' => 'photo_path',
-            'target' => 'thumbnail',
-            'width'  => 300,
-            'height' => 200,
-            'prefix' => 'thumbnails/posts/'
-        ]
-    ];
-}
+// Ordonner par une colonne traduite
+$posts = Post::orderByT('title', 'desc')->get();
 ```
 
-### 3. Nettoyage Automatique (`DeletesFilesOnModel`)
+## 💾 Manipulation des données
 
-Supprime physiquement les fichiers du stockage lorsque le modèle est supprimé ou lorsqu'un champ de fichier est mis à jour. Gère nativement le `SoftDeletes`.
+### Création et Mise à jour
 
 ```php
-use DbTranslatable\Traits\DeletesFilesOnModel;
+$post = Post::create(['status' => 'active']);
 
-class Document extends Model
-{
-    use DeletesFilesOnModel;
+// Accès direct via la locale courante de l'application
+$post->title = "Mon Titre";
+$post->save();
 
-    // Champs contenant des chemins de fichiers
-    protected $fileFields = ['file_path', 'attachment'];
-
-    // Disques à scanner pour la suppression
-    protected $fileDisks = ['public', 's3'];
-}
+// Remplissage explicite pour une langue donnée
+$post->translateOrNew('en')->fill([
+    'title' => 'My Title',
+    'content' => 'Description here'
+]);
+$post->save();
 ```
 
-### 4. Slugs Uniques (`GeneratesSlug`)
-
-Génère des slugs URL-friendly uniques. Si un slug existe déjà, il ajoute automatiquement un suffixe incrémental (ex: `titre`, `titre-2`, etc.).
+### Suppression
 
 ```php
-use DbTranslatable\Traits\GeneratesSlug;
+// Supprimer une traduction spécifique
+$post->deleteTranslation('fr');
 
-class Article extends Model
-{
-    use GeneratesSlug;
+// Supprimer toutes les langues sauf certaines
+$post->deleteTranslationsExcept(['fr', 'en']);
 
-    protected string $slugSourceField = 'title'; // Défaut: 'name'
-    protected string $slugColumn = 'slug';       // Défaut: 'slug'
-}
+// Suppression du modèle parent
+$post->delete(); // Les traductions sont supprimées en cascade (onDelete cascade)
 ```
 
-### 5. Identifiants UUID (`UseUuid`)
+## ⌨️ Commandes Artisan disponibles
 
-Remplace les IDs incrémentaux par des UUIDs version 4 générés automatiquement.
+| Commande                             | Utilité                                               |
+| ------------------------------------ | ----------------------------------------------------- |
+| `make:translation-migration {model}` | Génère la migration SQL optimisée (BigInt/UUID/ULID). |
+| `make:translation-model {model}`     | Génère le modèle de traduction Eloquent.              |
+| `db-translatable:info`               | Affiche l'état de santé et la config du package.      |
 
-```php
-use DbTranslatable\Traits\UseUuid;
+## 🛡️ Qualité et Conventions
 
-class Order extends Model
-{
-    use UseUuid;
-
-    // Désactive l'auto-incrémentation pour ce modèle
-    public $incrementing = false;
-    protected $keyType = 'string';
-}
-```
+- **Typage strict** : Les migrations générées respectent le type de clé (`getKeyType`) du modèle parent.
+- **Intégrité** : Contraintes `UNIQUE` sur le couple `(foreign_key, locale)`.
+- **Performance** : Support natif du cache et de l'Eager Loading pour éviter le problème N+1.
+- **Conventions** : Tout est forcé en `snake_case` et `lowercase` pour une base de données propre.
 
 ## 🧪 Tests
 
-Le package est testé avec Pest PHP et utilise Orchestra Testbench pour simuler un environnement Laravel complet.
+Le package utilise **Pest** et **Orchestra Testbench**. Pour lancer les tests :
 
 ```bash
 composer test
 ```
 
-## 📖 Détails Techniques
-
-### Cycle de vie (Events)
-
-Les traits utilisent les hooks standards d'Eloquent (`creating`, `saving`, `saved`, `deleting`, `updating`) pour agir au bon moment sans intervention manuelle.
-
-### Gestion du stockage
-
-Tous les traits de fichiers respectent l'abstraction du système de fichiers de Laravel (`Storage`). Ils sont compatibles avec les disques `local`, `public`, `s3`, etc.
-
-## 📄 Licence
-
-Ce projet est sous licence MIT. Pour plus d'informations, veuillez consulter le fichier LICENSE.
-
-## 🤝 Contribution
-
-Les contributions sont les bienvenues !
-
-1. Forkez le projet.
-2. Créez votre branche de fonctionnalité (`git checkout -b feature/AmazingFeature`).
-3. Commitez vos changements (`git commit -m 'Add some AmazingFeature'`).
-4. Pushez sur la branche (`git push origin feature/AmazingFeature`).
-5. Ouvrez une Pull Request.
-
----
-
-Développé avec ❤️ par **Boule Luciole** - bouleluciole@gmail.com
+Licence MIT. Développé par [Boule Luciole](mailto:bouleluciole@gmail.com).
+`;
