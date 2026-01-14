@@ -36,7 +36,7 @@ class MakeTranslationModel extends Command
 
     $model = new $modelClass;
 
-    if (!property_exists($model, 'translatable') || empty($model->translatable)) {
+    if (!method_exists($model, 'getTranslatableAttributes') || empty($model->getTranslatableAttributes())) {
       $this->warn("Le modèle {$modelClass} n'a pas de propriété \$translatable.");
       return 0;
     }
@@ -67,7 +67,7 @@ class MakeTranslationModel extends Command
     $tableName = $prefix . $baseTable . $suffix;
 
     // Créer le contenu du modèle
-    $fields = implode("', '", $model->translatable);
+    $fields = implode("', '", $model->getTranslatableAttributes());
 
     $stub = <<<EOT
 <?php

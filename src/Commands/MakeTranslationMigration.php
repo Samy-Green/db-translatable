@@ -34,7 +34,7 @@ class MakeTranslationMigration extends Command
     /** @var Model $model */
     $model = new $modelClass;
 
-    if (!property_exists($model, 'translatable') || empty($model->translatable)) {
+    if (!method_exists($model, 'getTranslatableAttributes') || empty($model->getTranslatableAttributes())) {
       $this->error("Le modèle {$modelClass} n'a pas de propriété \$translatable.");
       return self::FAILURE;
     }
@@ -66,7 +66,7 @@ class MakeTranslationMigration extends Command
     $fileName = "{$timestamp}_create_{$table}_table.php";
     $path = database_path("migrations/{$fileName}");
 
-    $columns = $this->buildColumns($model->translatable);
+    $columns = $this->buildColumns($model->getTranslatableAttributes());
 
     $stub = <<<PHP
 <?php

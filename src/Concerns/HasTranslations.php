@@ -230,12 +230,13 @@ trait HasTranslations
   /**
    * Liste des attributs traduisibles.
    */
-  protected function getTranslatableAttributes(): array
+  public function getTranslatableAttributes(): array
   {
     return property_exists($this, 'translatable')
       ? (array) $this->translatable
       : [];
   }
+
 
   /**
    * Getter Eloquent surchargé pour les champs traduits.
@@ -387,6 +388,61 @@ trait HasTranslations
   {
     return config('db-translatable.tables.locale_column', 'locale');
   }
+
+  /**
+   * Retourne toutes les locales disponibles pour cet enregistrement.
+   *
+   * @return array
+   */
+  public function getAvailableLocales(): array
+  {
+    $relation = $this->getTranslationsRelationName();
+
+    $translations = $this->getRelationValue($relation)
+      ?? $this->setRelation($relation, collect())->getRelation($relation);
+
+    if (!$translations || $translations->isEmpty()) {
+      // Charger depuis la DB si rien n'est chargé
+      $translations = $this->translations()->get();
+      $this->setRelation($relation, $translations);
+    }
+
+    return $translations->pluck($this->getLocaleColumn())->unique()->values()->all();
+  }
+
+  /**
+   * Getter dynamique pour les propriétés Eloquent.
+   * Permet d'accéder à available_locales comme un attribut normal.
+   */
+  public function getAvailableLocalesAttribute(): array
+  {
+    return $this->getAvailableLocales();
+  }
+
+
+  /**
+   * Vérifie si une traduction existe pour la locale spécifiée.
+   *
+   * @param string $locale
+   * @return bool
+   */
+  public function hasLocale(string $locale): bool
+  {
+    $relation = $this->getTranslationsRelationName();
+
+    $translations = $this->getRelationValue($relation)
+      ?? $this->setRelation($relation, collect())->getRelation($relation);
+
+    if (!$translations || $translations->isEmpty()) {
+      // Charger depuis la DB si rien n'est chargé
+      $translations = $this->translations()->get();
+      $this->setRelation($relation, $translations);
+    }
+
+    return $translations->pluck($this->getLocaleColumn())
+      ->contains($locale);
+  }
+
 
   protected function localeResolver(): LocaleResolver
   {
