@@ -19,10 +19,8 @@ it('affiche les informations de configuration sans erreur', function () {
     ->assertExitCode(0);
 });
 
-it('affiche la locale courante de l’application', function () {
-  $resolver = new LocaleResolver();
-  $resolver->setCurrentLocale('fr');
+it('affiche la fall back locale de db-translatable', function () {
   artisan('db-translatable:info')
-    ->expectsOutputToContain('fr')
+    ->expectsOutputToContain('Fallback locale   | en')
     ->assertExitCode(0);
 });

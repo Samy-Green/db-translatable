@@ -1,10 +1,4 @@
-/\*\*
-
-- Ce fichier contient le contenu Markdown du README pour le package DB-Translatable.
-- Utile pour l'affichage dynamique dans une interface ou un outil de documentation.
-  \*/
-
-export const readmeMarkdown = `# DB-Translatable
+DB-Translatable
 
 **DB-Translatable** est une solution robuste et performante pour gérer les traductions de vos modèles Eloquent dans des tables dédiées. Contrairement au stockage JSON, cette approche permet des recherches SQL natives, un typage strict et une intégrité référentielle totale.
 
@@ -33,21 +27,27 @@ Le fichier `config/db-translatable.php` centralise le comportement du package :
 return [
     'tables' => [
         'suffix' => '_translations', // Nom de table : posts -> post_translations
-        'locale_column' => 'locale',  // Nom de la colonne de langue
-        'foreign_key' => null,        // Auto-calculé (ex: post_id) si null
+        'locale_column' => 'locale', // Nom de la colonne de langue
+        'foreign_key' => null, // Auto-calculé (ex: post_id) si null
     ],
     'locale' => [
-        'fallback' => 'en',           // Langue de secours
-        'use_fallback' => true,       // Utiliser le fallback si trad manquante
-        'strict' => false,            // Si true, lance une exception si trad manquante
+        'current' => 'fr', // Locale courante par défaut
+        'fallback' => 'en', // Langue de secours
+        'use_fallback' => true, // Utiliser le fallback si trad manquante
+        'strict' => false, // Si true, lance une exception si trad manquante
+        'allowed' => ['fr','en'], // Locales autorisées
+        'allow_unknown' => false, // Autorise des locales inconnues
+        'prevent_writing_unknown_locale' => true,
+        'missing_value' => null, // Valeur par défaut si traduction manquante
     ],
-    'eloquent' => [
-        'autoload' => true,           // Eager-load automatique des traductions
-        'dynamic_access' => true,     // $model->title accède directement à la trad
+        'eloquent' => [
+        'autoload' => true, // Eager-load automatique des traductions
+        'dynamic_access' => true, // $model->title accède directement à la trad
+        'relation' => 'translations', // Nom de la relation
     ],
-    'cache' => [
-        'enabled' => true,            // Cache de requêtes activé
-        'ttl' => 3600,                // Durée de vie du cache (secondes)
+        'cache' => [
+        'enabled' => true, // Cache de requêtes activé
+        'ttl' => 3600, // Durée de vie du cache (secondes)
     ]
 ];
 ```
@@ -56,7 +56,7 @@ return [
 
 ### 1. Préparer le modèle parent
 
-Ajoutez le trait `HasTranslations` et listez les attributs à déporter dans la table de traduction via la propriété `$translatable`.
+Ajoutez le trait `HasTranslations` et listez les attributs traduisibles :
 
 ```php
 namespace App\Models;
@@ -66,77 +66,78 @@ use DbTranslatable\Concerns\HasTranslations;
 
 class Post extends Model
 {
-    use HasTranslations;
+use HasTranslations;
 
-    // Ces colonnes seront gérées dans la table 'post_translations'
     public array $translatable = ['title', 'content', 'slug'];
+
 }
 ```
 
 ### 2. Générer l'infrastructure automatiquement
 
-Le package analyse votre modèle pour créer les fichiers nécessaires avec les bons types d'identifiants (BigInt, UUID, ULID).
-
-**Générer la migration :**
-
 ```bash
 php artisan make:translation-migration Post
-```
-
-**Générer le modèle de traduction :**
-
-```bash
 php artisan make:translation-model Post
 ```
 
-## 🔍 Scopes de recherche (Querying)
+### 3. Manipulation des données
 
-Rechercher dans les traductions devient aussi simple qu'une requête classique grâce aux "Smart Scopes".
-
-```php
-// Rechercher par titre traduit (locale actuelle)
-$posts = Post::whereT('title', 'Bonjour')->get();
-
-// Utilisation du "Smart Scope"
-// (détecte automatiquement si la colonne est dans la table principale ou de traduction)
-$posts = Post::whereSmart('title', 'LIKE', '%Laravel%')
-             ->whereSmart('status', 'published')
-             ->get();
-
-// Ordonner par une colonne traduite
-$posts = Post::orderByT('title', 'desc')->get();
-```
-
-## 💾 Manipulation des données
-
-### Création et Mise à jour
+#### Accès direct via locale courante
 
 ```php
-$post = Post::create(['status' => 'active']);
-
-// Accès direct via la locale courante de l'application
-$post->title = "Mon Titre";
+$post = Post::create(['slug' => 'mon-post']);
+$post->title = 'Titre FR';
 $post->save();
 
-// Remplissage explicite pour une langue donnée
-$post->translateOrNew('en')->fill([
-    'title' => 'My Title',
-    'content' => 'Description here'
-]);
-$post->save();
+echo $post->title; // Retourne la valeur dans la locale courante
 ```
 
-### Suppression
+#### Forcer une locale temporairement
 
 ```php
-// Supprimer une traduction spécifique
-$post->deleteTranslation('fr');
+$post->withLocale('en', function($m) {
+    $m->title = 'Hello';
+});
+```
 
-// Supprimer toutes les langues sauf certaines
-$post->deleteTranslationsExcept(['fr', 'en']);
+#### Accès explicite via TranslationProxy
 
-// Suppression du modèle parent
-$post->delete(); // Les traductions sont supprimées en cascade (onDelete cascade)
+```php
+echo $post->translation('fr')->title; // Lecture
+$post->translation('en')->title = 'Hello'; // Écriture
+```
+
+### 4. Suppression
+
+```php
+$post->deleteTranslation('fr');            // Supprimer une langue
+$post->deleteTranslationsExcept(['fr']); // Supprimer toutes sauf certaines
+$post->delete(); // Supprime le modèle et ses traductions
+```
+
+### 5. Informations et utilitaires
+
+```php
+$post->getTranslations('title');   // Retourne ['fr' => 'Titre FR', 'en' => 'My Title']
+$post->getAvailableLocales(); // ['fr','en']
+$post->hasLocale('en');           // true/false
+$post->useLocale('en'); // Force temporairement la locale
+$post->resetLocale(); // Réinitialise la locale forcée
+```
+
+## 🔍 Smart Scopes
+
+```php
+// Rechercher par colonne traduite
+Post::whereT('title', 'Bonjour')->get();
+
+// Smart scope détectant tables principales et traductions
+Post::whereSmart('title','LIKE','%Laravel%')
+->whereSmart('status','published')
+->get();
+
+// Ordonner par colonne traduite
+Post::orderByT('title','desc')->get();
 ```
 
 ## ⌨️ Commandes Artisan disponibles
@@ -149,18 +150,17 @@ $post->delete(); // Les traductions sont supprimées en cascade (onDelete cascad
 
 ## 🛡️ Qualité et Conventions
 
-- **Typage strict** : Les migrations générées respectent le type de clé (`getKeyType`) du modèle parent.
-- **Intégrité** : Contraintes `UNIQUE` sur le couple `(foreign_key, locale)`.
-- **Performance** : Support natif du cache et de l'Eager Loading pour éviter le problème N+1.
-- **Conventions** : Tout est forcé en `snake_case` et `lowercase` pour une base de données propre.
+- Typage strict et intégrité référentielle.
+- Contrainte UNIQUE sur `(foreign_key, locale)`.
+- Eager loading et cache pour éviter N+1.
+- Conventions : snake_case + lowercase.
 
 ## 🧪 Tests
 
-Le package utilise **Pest** et **Orchestra Testbench**. Pour lancer les tests :
+Le package utilise **Pest** + **Orchestra Testbench** :
 
 ```bash
 composer test
 ```
 
 Licence MIT. Développé par [Boule Luciole](mailto:bouleluciole@gmail.com).
-`;

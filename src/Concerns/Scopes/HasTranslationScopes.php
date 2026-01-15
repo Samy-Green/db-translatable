@@ -4,6 +4,9 @@ namespace DbTranslatable\Concerns\Scopes;
 
 use Illuminate\Database\Eloquent\Builder;
 
+/**
+ * @internal
+ */
 trait HasTranslationScopes
 {
   use HasTranslationBaseScopes;

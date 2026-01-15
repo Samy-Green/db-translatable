@@ -43,6 +43,7 @@ abstract class TestCase extends Orchestra
 
     // Utilisation d'une base SQLite en mémoire pour les tests
     $app['config']->set('database.default', 'testing');
+    $app['config']->set('app.locale', 'en');
 
     $app['config']->set('database.connections.testing', [
       'driver' => 'sqlite',

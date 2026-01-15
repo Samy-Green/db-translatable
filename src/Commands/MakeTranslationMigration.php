@@ -1,5 +1,6 @@
 <?php
 
+
 namespace DbTranslatable\Commands;
 
 use Illuminate\Console\Command;
@@ -7,6 +8,9 @@ use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Str;
 use Illuminate\Database\Eloquent\Model;
 
+/**
+ * @internal
+ */
 class MakeTranslationMigration extends Command
 {
   protected $signature = 'make:translation-migration

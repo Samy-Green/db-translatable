@@ -5,15 +5,27 @@ namespace DbTranslatable\Concerns;
 use DbTranslatable\Concerns\Scopes\HasTranslationScopes;
 use DbTranslatable\Support\LocaleResolver;
 use DbTranslatable\Support\TranslationCache;
+use DbTranslatable\Support\TranslationProxy;
+use DbTranslatable\Support\TranslationReadMode;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
+
 
 trait HasTranslations
 {
   use HasTranslationScopes;
+
+  /**
+   * Locale forcée uniquement pour cette instance.
+   * Ne touche PAS à la config globale.
+   */
+  protected ?string $forcedLocale = null;
+
+
   /**
    * Boot du trait.
    * On enregistre ici tous les hooks Eloquent nécessaires.
@@ -71,6 +83,7 @@ trait HasTranslations
     });
   }
 
+
   /**
    * Relation de traduction par défaut.
    * Peut être surchargée dans le modèle.
@@ -82,6 +95,29 @@ trait HasTranslations
       $this->getTranslationForeignKey()
     );
   }
+
+  protected function getLoadedTranslations(): Collection
+  {
+    $relation = $this->getTranslationsRelationName();
+
+    // 1️⃣ Déjà chargé via Eloquent → priorité absolue
+    if ($this->relationLoaded($relation)) {
+      return $this->getRelation($relation);
+    }
+
+    // 2️⃣ Cache applicatif
+    $translations = $this->translationCache()->remember(
+      $this,
+      fn() => $this->translations()->get()
+    );
+
+    // 3️⃣ Synchronisation avec Eloquent
+    $this->setRelation($relation, $translations);
+
+    return $translations;
+  }
+
+
 
   /**
    * Sauvegarde des traductions associées au modèle.
@@ -277,52 +313,43 @@ trait HasTranslations
   /**
    * Récupère la valeur traduite d'un attribut.
    */
+
   protected function getTranslatedAttributeValue(string $key)
   {
-    $translations = $this->getRelationValue(
-      $this->getTranslationsRelationName()
-    );
-
-    if (! $translations) {
-      $translations = $this->translationCache()->remember(
-        $this,
-        fn() => $this->translations()->get()
-      );
-
-      $this->setRelation(
-        $this->getTranslationsRelationName(),
-        $translations
-      );
-    }
-
-
-    if (! $translations) {
-      return null;
-    }
+    $translations = $this->getLoadedTranslations();
 
     $resolver = $this->localeResolver();
-    $localeColumn = $this->getLocaleColumn();
+
+    // 1. locale courante ou forcée
+    $locale = $this->resolveLocale();
 
     $translation = $translations->firstWhere(
-      $localeColumn,
-      $resolver->current()
+      $this->getLocaleColumn(),
+      $locale
     );
 
-    if (! $translation && $resolver->useFallback()) {
+    // 2. fallback si configuré
+    if (
+      ! $translation &&
+      (
+        ($this->forcedLocale === null && $resolver->useFallback(TranslationReadMode::AUTO)) ||
+        ($this->forcedLocale !== null && $resolver->useFallback(TranslationReadMode::FORCED))
+      )
+    ) {
       $translation = $translations->firstWhere(
-        $localeColumn,
+        $this->getLocaleColumn(),
         $resolver->fallback()
       );
     }
 
     if (! $translation && $resolver->strict()) {
-      throw new \RuntimeException(
-        "Traduction manquante pour l'attribut [{$key}]"
-      );
+      throw new RuntimeException("Traduction manquante pour [$key]");
     }
 
-    return $translation?->{$key};
+    return $translation?->{$key}
+      ?? $this->localeResolver()->getMissingValue();
   }
+
 
   /**
    * Définit la valeur traduite d'un attribut
@@ -330,7 +357,10 @@ trait HasTranslations
    */
   protected function setTranslatedAttributeValue(string $key, $value): void
   {
-    $locale = $this->localeResolver()->current();
+    $locale = $this->resolveLocale();
+    $this->assertLocaleAllowed($locale);
+    $this->assertLocaleWritable($locale);
+
     $relation = $this->getTranslationsRelationName();
 
     $translations = $this->getRelationValue($relation)
@@ -389,6 +419,76 @@ trait HasTranslations
     return config('db-translatable.tables.locale_column', 'locale');
   }
 
+
+
+  protected function localeResolver(): LocaleResolver
+  {
+
+    return app(LocaleResolver::class);
+  }
+
+  /**
+   * Détermine la locale réellement utilisée par le modèle.
+   */
+  protected function resolveLocale(): string
+  {
+    return $this->forcedLocale
+      ?? $this->localeResolver()->current();
+  }
+
+  protected function translationCache(): TranslationCache
+  {
+    return app(TranslationCache::class);
+  }
+
+
+  /**
+   * Vérifie si une locale est autorisée par la config.
+   */
+  protected function assertLocaleAllowed(string $locale): void
+  {
+    $allowed = config('db-translatable.locale.allowed');
+
+    // Aucune restriction
+    if (! $allowed) {
+      return;
+    }
+
+    // Locale autorisée
+    if (in_array($locale, $allowed, true)) {
+      return;
+    }
+
+    // Locale inconnue acceptée
+    if (config('db-translatable.locale.allow_unknown')) {
+      return;
+    }
+
+    throw new \InvalidArgumentException(
+      "La locale [$locale] n'est pas autorisée."
+    );
+  }
+
+  protected function assertLocaleWritable(string $locale): void
+  {
+    if (! config('db-translatable.locale.prevent_writing_unknown_locale')) {
+      return;
+    }
+
+    // Si la locale existe déjà en base, OK
+    if ($this->hasLocale($locale)) {
+      return;
+    }
+
+    throw new RuntimeException(
+      "Écriture interdite pour la locale inconnue [$locale]"
+    );
+  }
+
+
+  //=================================================================
+  //                   API PUBLIQUE
+  //=================================================================
   /**
    * Retourne toutes les locales disponibles pour cet enregistrement.
    *
@@ -403,7 +503,7 @@ trait HasTranslations
 
     if (!$translations || $translations->isEmpty()) {
       // Charger depuis la DB si rien n'est chargé
-      $translations = $this->translations()->get();
+      $translations = $this->getLoadedTranslations();
       $this->setRelation($relation, $translations);
     }
 
@@ -435,8 +535,7 @@ trait HasTranslations
 
     if (!$translations || $translations->isEmpty()) {
       // Charger depuis la DB si rien n'est chargé
-      $translations = $this->translations()->get();
-      $this->setRelation($relation, $translations);
+      $translations = $this->getLoadedTranslations();;
     }
 
     return $translations->pluck($this->getLocaleColumn())
@@ -444,13 +543,226 @@ trait HasTranslations
   }
 
 
-  protected function localeResolver(): LocaleResolver
+  /**
+   * Force une locale pour ce modèle uniquement.
+   *
+   * Exemple :
+   * $model->useLocale('en')->title;
+   */
+  public function useLocale(string $locale): static
   {
-    return app(LocaleResolver::class);
+    $this->assertLocaleAllowed($locale);
+    $this->forcedLocale = $locale;
+
+    return $this;
   }
 
-  protected function translationCache(): TranslationCache
+  /**
+   * Réinitialise la locale forcée.
+   */
+  public function resetLocale(): static
   {
-    return app(TranslationCache::class);
+    $this->forcedLocale = null;
+
+    return $this;
+  }
+
+  /**
+   * Accès explicite à une traduction donnée.
+   *
+   * Exemple :
+   * $model->translation('en')->title;
+   */
+  public function translation(string $locale): TranslationProxy
+  {
+    $this->assertLocaleAllowed($locale);
+
+    return new TranslationProxy($this, $locale);
+  }
+
+
+  /**
+   * Retourne la valeur traduite pour une locale donnée.
+   * Retourne null (ou valeur configurée) si absente.
+   */
+  /**
+   * @internal
+   */
+
+  public function getTranslatedAttributeForLocale(
+    string $key,
+    string $locale,
+    bool|null $useFallback = null
+  ) {
+    if ($useFallback === null) {
+      $useFallback = $this->localeResolver()->useFallback(TranslationReadMode::AUTO);
+    }
+
+    $this->assertLocaleAllowed($locale);
+
+    $translations = $this->getLoadedTranslations();
+
+    $translation = $translations->firstWhere(
+      $this->getLocaleColumn(),
+      $locale
+    );
+
+    // fallback explicite uniquement si demandé
+    if (! $translation && $useFallback) {
+      $translation = $translations->firstWhere(
+        $this->getLocaleColumn(),
+        $this->localeResolver()->fallback()
+      );
+    }
+
+    if (! $translation && $this->localeResolver()->strict()) {
+      throw new RuntimeException("Traduction [$locale] manquante");
+    }
+
+
+    return $translation?->{$key}
+      ?? $this->localeResolver()->getMissingValue();
+  }
+
+
+
+  /**
+   * Définit la valeur traduite pour une locale donnée.
+   * Crée la traduction si elle n'existe pas.
+   */
+  /**
+   * @internal
+   */
+
+  public function setTranslatedAttributeForLocale(
+    string $key,
+    $value,
+    string $locale
+  ): void {
+    $this->assertLocaleAllowed($locale);
+    $this->assertLocaleWritable($locale);
+
+    $relation = $this->getTranslationsRelationName();
+
+    $translations = $this->getRelationValue($relation)
+      ?? $this->setRelation($relation, collect())->getRelation($relation);
+
+    $translation = $translations->firstWhere(
+      $this->getLocaleColumn(),
+      $locale
+    );
+
+    if (! $translation) {
+      $translation = $this->translations()->make([
+        $this->getLocaleColumn() => $locale,
+      ]);
+
+      $translations->push($translation);
+    }
+
+    $translation->{$key} = $value;
+  }
+
+  /**
+   * Exécute un callback en forçant temporairement une locale sur le modèle.
+   *
+   * Cette méthode permet de travailler dans une langue donnée
+   * sans modifier la configuration globale ni oublier de réinitialiser la locale.
+   *
+   * Exemple :
+   * $model->withLocale('en', function ($m) {
+   *     $m->title = 'Hello';
+   *     $m->description = 'World';
+   * });
+   *
+   * La locale précédente est automatiquement restaurée,
+   * même si une exception est levée dans le callback.
+   */
+  public function withLocale(string $locale, callable $callback): static
+  {
+    /**
+     * On sauvegarde la locale forcée actuelle (s'il y en a une),
+     * afin de pouvoir la restaurer après l'exécution du callback.
+     */
+    $previous = $this->forcedLocale;
+
+    /**
+     * On force la nouvelle locale uniquement pour cette instance.
+     */
+    $this->useLocale($locale);
+
+    try {
+      /**
+       * Exécution du callback avec le modèle courant.
+       * Toutes les lectures/écritures traduites utiliseront
+       * la locale forcée.
+       */
+      $callback($this);
+    } finally {
+      /**
+       * IMPORTANT :
+       * On restaure systématiquement la locale précédente,
+       * même en cas d'exception (finally).
+       */
+      $this->forcedLocale = $previous;
+    }
+
+    /**
+     * Permet le chaining fluide.
+     */
+    return $this;
+  }
+
+  /**
+   * Retourne les traductions disponibles pour ce modèle.
+   *
+   * - Si un champ est fourni ($key), retourne une map :
+   *   ['en' => 'Title', 'fr' => 'Titre']
+   *
+   * - Sinon, retourne toutes les valeurs traduisibles par langue :
+   *   [
+   *     'en' => ['title' => 'Title', 'description' => '...'],
+   *     'fr' => ['title' => 'Titre', 'description' => '...'],
+   *   ]
+   *
+   * Cette méthode est idéale pour :
+   * - formulaires multi-langues
+   * - exports API / JSON
+   * - interfaces d'administration
+   */
+  public function getTranslations(?string $key = null): array
+  {
+    /**
+     * Récupère toutes les traductions déjà chargées en mémoire
+     * (ou les charge si nécessaire).
+     * Aucune requête inutile n'est faite ici.
+     */
+    $translations = $this->getLoadedTranslations();
+
+    return $translations->mapWithKeys(function ($translation) use ($key) {
+      /**
+       * Récupération de la locale associée à cette traduction.
+       */
+      $locale = $translation->{$this->getLocaleColumn()};
+
+      /**
+       * Si un champ précis est demandé,
+       * on retourne uniquement la valeur de ce champ.
+       *
+       * Exemple :
+       * ['en' => 'Hello']
+       */
+      if ($key !== null) {
+        return [$locale => $translation->{$key}];
+      }
+
+      /**
+       * Sinon, on retourne toutes les valeurs traduisibles
+       * pour cette locale.
+       */
+      return [$locale => $translation->only(
+        $this->getTranslatableAttributes()
+      )];
+    })->toArray();
   }
 }

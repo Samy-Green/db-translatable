@@ -7,6 +7,9 @@ use Illuminate\Support\Str;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\App;
 
+/**
+ * @internal
+ */
 class MakeTranslationModel extends Command
 {
   protected $signature = 'make:translation-model

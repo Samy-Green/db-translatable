@@ -4,6 +4,9 @@ namespace DbTranslatable\Commands;
 
 use Illuminate\Console\Command;
 
+/**
+ * @internal
+ */
 class DbTranslatableInfoCommand extends Command
 {
   protected $signature = 'db-translatable:info';

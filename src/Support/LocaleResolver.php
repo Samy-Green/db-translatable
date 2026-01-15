@@ -4,6 +4,14 @@ namespace DbTranslatable\Support;
 
 use RuntimeException;
 
+enum TranslationReadMode: string
+{
+  case AUTO = 'auto';      // $model->title
+  case FORCED = 'forced';  // useLocale()
+  case EXPLICIT = 'explicit'; // translation('en')
+}
+
+
 class LocaleResolver
 {
   /**
@@ -32,12 +40,44 @@ class LocaleResolver
   }
 
   /**
-   * Indique si le fallback est activé.
+   * Indique si le mécanisme de fallback est activé
+   * pour un mode de lecture donné.
+   *
+   * Le fallback peut être configuré de deux façons :
+   *  - bool global : true / false
+   *  - tableau par mode :
+   *    [
+   *      'auto'     => true,
+   *      'forced'   => false,
+   *      'explicit' => false,
+   *    ]
+   *
+   * @param TranslationReadMode $mode
+   * @return bool
    */
-  public function useFallback(): bool
-  {
-    return (bool) config('db-translatable.locale.use_fallback');
+  public function useFallback(
+    TranslationReadMode $mode = TranslationReadMode::AUTO
+  ): bool {
+    /**
+     * Récupération de la configuration brute.
+     */
+    $useFallback = config('db-translatable.locale.use_fallback');
+
+    /**
+     * Si la configuration est un tableau,
+     * on tente de lire la valeur correspondant au mode.
+     */
+    if (is_array($useFallback)) {
+      return (bool) ($useFallback[$mode->value] ?? false);
+    }
+
+    /**
+     * Sinon, on considère que c'est une valeur globale.
+     */
+    return (bool) $useFallback;
   }
+
+
 
   /**
    * Indique si le mode strict est activé.
@@ -81,5 +121,18 @@ class LocaleResolver
   {
     // Modifie la config “courante”
     config(['db-translatable.locale.current' => $locale]);
+  }
+
+  /**
+   * Lire la valeur par en cas de manquement
+   * 
+   */
+  public function getMissingValue()
+  {
+    return config('db-translatable.locale.missing_value');
+  }
+  public function setMissingValue($value)
+  {
+    return config(['db-translatable.locale.missing_value' => $value]);
   }
 }
