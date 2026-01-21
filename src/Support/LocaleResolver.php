@@ -57,11 +57,15 @@ class LocaleResolver
     return (string) $locale;
   }
 
+
   /**
-   * Définit la locale courante selon le driver actif.
+   * Définit la locale courante selon le driver actif avec validation.
    */
   public function setCurrentLocale(string $locale): void
   {
+    // 1. Validation : Est-ce que la locale est autorisée ?
+    $this->assertLocaleIsAllowed($locale);
+
     $driver = config('db-translatable.locale.driver', 'static');
 
     switch ($driver) {
@@ -80,8 +84,39 @@ class LocaleResolver
         config(['db-translatable.locale.drivers.static.value' => $locale]);
         break;
     }
+
+    // 2. Synchronisation immédiate avec l'application Laravel
+    app()->setLocale($locale);
   }
 
+  /**
+   * Vérifie si la locale fournie est autorisée selon la configuration.
+   */
+  protected function assertLocaleIsAllowed(string $locale): void
+  {
+    $allowed = config('db-translatable.locale.allowed');
+    $allowUnknown = config('db-translatable.locale.allow_unknown', false);
+
+    // 1. Si la liste est vide ou null, on considère que tout est autorisé
+    if (empty($allowed)) {
+      return;
+    }
+
+    // 2. Si la locale est dans la liste, c'est bon
+    if (in_array($locale, $allowed)) {
+      return;
+    }
+
+    // 3. Si elle n'est pas dans la liste, on vérifie si on autorise les inconnues
+    if ($allowUnknown) {
+      return;
+    }
+
+    // 4. Sinon, exception
+    throw new \InvalidArgumentException(
+      "La locale [{$locale}] n'est pas autorisée dans la configuration (allow_unknown est à false)."
+    );
+  }
 
   /**
    * Retourne la locale de fallback.

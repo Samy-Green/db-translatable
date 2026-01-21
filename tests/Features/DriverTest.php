@@ -91,3 +91,20 @@ test('il lance une exception si aucune locale ne peut être résolue', function 
 
   (new LocaleResolver())->current();
 })->throws(RuntimeException::class, "La locale courante n'a pas pu être résolue !");
+
+it('respecte l option allow_unknown', function () {
+  config([
+    'db-translatable.locale.allowed' => ['fr'],
+    'db-translatable.locale.allow_unknown' => false
+  ]);
+
+  // Doit échouer
+  expect(fn() => db_translatable()->setCurrentLocale('en'))
+    ->toThrow(\InvalidArgumentException::class);
+
+  // Doit passer si on change la config
+  config(['db-translatable.locale.allow_unknown' => true]);
+  db_translatable()->setCurrentLocale('en');
+
+  expect(db_translatable()->current())->toBe('en');
+});
