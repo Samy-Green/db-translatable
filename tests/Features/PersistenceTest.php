@@ -6,7 +6,7 @@ use DbTranslatable\Tests\Fixtures\Models\PostTranslation;
 use function PHPUnit\Framework\assertEquals;
 
 it('crée un modèle et ses traductions via la méthode create', function () {
-  app()->setLocale('fr');
+  db_translatable()->setCurrentLocale('fr');
 
   $post = Post::create([
     'slug'    => 'nouvel-article',

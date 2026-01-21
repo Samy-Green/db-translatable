@@ -1,11 +1,16 @@
 <?php
 
+use DbTranslatable\Facades\LocaleResolver;
 use DbTranslatable\Tests\Fixtures\Models\Post;
 use DbTranslatable\Tests\Fixtures\Models\PostTranslation;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+
+// 1. Indique à Pest d'utiliser le rafraîchissement de base de données
+uses(RefreshDatabase::class);
 
 beforeEach(function () {
-  app()->setLocale('fr');
+  LocaleResolver::setCurrentLocale("fr");
 
   // Création de données de test
   $post1 = Post::create(['slug' => 'article-1']);
@@ -15,10 +20,11 @@ beforeEach(function () {
   $post1->save();
 
   $post2 = Post::create(['slug' => 'article-2', 'order' => 5]);
-  $post2->title = 'A Hello World';
-  $post1->nb = 7;
+  $post2->title = 'ABena';
+  $post2->nb = 11;
 
-  $post2->content = 'English Content';
+  $post2->content = 'French Content';
+
   // On force manuellement une autre langue pour le test de locale
   $post2->translations()->create([
     'locale' => 'en',
@@ -67,10 +73,11 @@ it('gère les recherches Null / Not Null sur les traductions', function () {
 });
 
 it('trie les résultats par un champ traduit avec orderByT', function () {
+  LocaleResolver::setCurrentLocale("fr");
   // article-1: Bonjour, article-2: (vide en FR) -> post2 sera null
   $results = Post::orderByT('title', 'asc')->get();
 
-  expect($results->first()->slug)->toBe('article-2'); // Nulls en premier en SQLite
+  expect($results->first()->slug)->toBe('article-2'); // Abena en premier en
   expect($results->last()->slug)->toBe('article-1');
 });
 

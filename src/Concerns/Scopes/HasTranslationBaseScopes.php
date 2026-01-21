@@ -106,8 +106,9 @@ trait HasTranslationBaseScopes
       $join->on("{$table}.id", '=', "{$translationTable}.{$foreignKey}")
         ->where("{$translationTable}.{$this->getLocaleColumn()}", '=', $locale);
     })
-      ->orderBy("{$translationTable}.{$column}", $direction)
-      ->select("{$table}.*");
+      ->select("{$table}.*") // On ne veut que les colonnes du modèle principal
+      ->groupBy("{$table}.id") // Sécurité anti-doublons
+      ->orderBy("{$translationTable}.{$column}", $direction);
   }
 
   /* ---------------- SMART SCOPES ---------------- */

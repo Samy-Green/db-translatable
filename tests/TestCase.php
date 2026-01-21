@@ -38,12 +38,14 @@ abstract class TestCase extends Orchestra
     // Charger le fichier de config réel de votre package
     $packageConfig = require __DIR__ . '/../src/config/db-translatable.php';
 
+    $app['config']->set('app.locale', 'fr');
+
     // L'injecter dans l'application de test
     $app['config']->set('db-translatable', $packageConfig);
 
     // Utilisation d'une base SQLite en mémoire pour les tests
     $app['config']->set('database.default', 'testing');
-    $app['config']->set('app.locale', 'en');
+
 
     $app['config']->set('database.connections.testing', [
       'driver' => 'sqlite',

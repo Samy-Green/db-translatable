@@ -5,7 +5,7 @@ use DbTranslatable\Tests\Fixtures\Models\PostTranslation;
 
 beforeEach(function () {
   // On s'assure d'avoir des données fraîches
-  app()->setLocale('fr');
+  db_translatable()->setCurrentLocale('fr');
 });
 
 it('conserve les traductions lors d’un soft delete du parent', function () {
@@ -38,9 +38,9 @@ it('peut supprimer une seule langue via deleteTranslation avec un string', funct
   $post = Post::create(['slug' => 'single-lang-delete']);
 
   // Création de deux langues
-  app()->setLocale('fr');
+  db_translatable()->setCurrentLocale('fr');
   $post->title = 'Bonjour';
-  app()->setLocale('en');
+  db_translatable()->setCurrentLocale('en');
   $post->title = 'Hello';
   $post->save();
 

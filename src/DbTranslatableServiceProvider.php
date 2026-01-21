@@ -13,6 +13,11 @@ class DbTranslatableServiceProvider extends ServiceProvider
       __DIR__ . '/config/db-translatable.php',
       'db-translatable'
     );
+
+    // Liaison de la classe de support
+    $this->app->singleton(\DbTranslatable\Facades\LocaleResolver::class, function ($app) {
+      return new \DbTranslatable\Support\LocaleResolver();
+    });
   }
 
   public function boot()

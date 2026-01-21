@@ -8,11 +8,9 @@ use Illuminate\Support\Facades\Facade;
 
 it('retourne la locale courante', function () {
   $resolver = new LocaleResolver();
-  $callable = fn() => app()->getLocale();
-  $resolver->setCurrentLocale($callable);
 
-  app()->setLocale(locale: 'fr');
-  expect($resolver->current())->toBe('fr');
+  db_translatable()->setCurrentLocale(locale: 'es');
+  expect($resolver->current())->toBe('es');
 });
 
 it('permet de changer la locale avec setCurrentLocale', function () {
@@ -38,13 +36,10 @@ it('indique si le mode strict est activé', function () {
 
 it('resolve retourne current si la traduction existe', function () {
   $resolver = new LocaleResolver();
-  $callable = fn() => app()->getLocale();
-  $resolver->setCurrentLocale($callable);
-
-  app()->setLocale(locale: 'fr');
+  db_translatable()->setCurrentLocale(locale: 'fr');
   expect($resolver->resolve(true))->toBe('fr');
 
-  app()->setLocale(locale: 'en');
+  db_translatable()->setCurrentLocale(locale: 'en');
   expect($resolver->resolve(true))->toBe('en');
 });
 
@@ -70,11 +65,11 @@ it('utilise le fallback si la traduction est absente', function () {
   config()->set('db-translatable.locale.use_fallback', true);
   config()->set('db-translatable.locale.fallback', 'en');
 
-  app()->setLocale('en');
+  db_translatable()->setCurrentLocale('en');
   $post = Post::create(['slug' => 'fallback']);
   $post->title = 'Hello';
   $post->save();
 
-  app()->setLocale('fr');
+  db_translatable()->setCurrentLocale('fr');
   expect($post->title)->toBe('Hello');
 });

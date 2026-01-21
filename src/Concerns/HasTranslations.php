@@ -316,6 +316,12 @@ trait HasTranslations
 
   protected function getTranslatedAttributeValue(string $key)
   {
+    return $this->getTranslatedAttribute($key);
+  }
+
+
+  public function getTranslatedAttribute(string $key)
+  {
     $translations = $this->getLoadedTranslations();
 
     $resolver = $this->localeResolver();
@@ -432,8 +438,8 @@ trait HasTranslations
    */
   protected function resolveLocale(): string
   {
-    return $this->forcedLocale
-      ?? $this->localeResolver()->current();
+    return $this->forcedLocale !== null
+      ? $this->forcedLocale : $this->localeResolver()->current();
   }
 
   protected function translationCache(): TranslationCache
@@ -565,6 +571,14 @@ trait HasTranslations
     $this->forcedLocale = null;
 
     return $this;
+  }
+
+  /**
+   * Détermine la locale à utiliser pour la requête actuelle.
+   */
+  public function getLocaleToUse(): string
+  {
+    return $this->forcedLocale !== null ? $this->forcedLocale : $this->localeResolver()->current();
   }
 
   /**

@@ -25,31 +25,115 @@ Le fichier `config/db-translatable.php` centralise le comportement du package :
 
 ```php
 return [
-    'tables' => [
-        'suffix' => '_translations', // Nom de table : posts -> post_translations
-        'locale_column' => 'locale', // Nom de la colonne de langue
-        'foreign_key' => null, // Auto-calculé (ex: post_id) si null
+
+  /*
+    |--------------------------------------------------------------------------
+    | Tables naming convention
+    |--------------------------------------------------------------------------
+    */
+  'tables' => [
+    'prefix' => '', //Préfixe ajouté avant le nom de la table principale.
+    'suffix' => '_translations', //Suffixe ajouté après le nom de la table principale.
+    'foreign_key' => null, //Nom de la colonne de clé étrangère (null = modèle_singular_id).
+  ],
+
+  /*
+    |--------------------------------------------------------------------------
+    | Locale handling
+    |--------------------------------------------------------------------------
+    */
+  'locale' => [
+    'driver' => 'cookie',// Méthode pour résoudre la locale courante ('session', 'cookie', 'static').
+    'default' => config('app.locale', 'fr'),
+
+    /*
+    | Configuration spécifique aux drivers
+    */
+    'drivers' => [
+
+      'session' => [
+        'key' => 'translatable.locale', // Nom de la clé de session
+      ],
+
+      'cookie' => [
+        'key'    => 'translatable_locale', // Nom du cookie
+        'minutes' => 60 * 24 * 365, // 1 an
+      ],
+
+      'static' => [
+        'value' => config('app.locale', 'fr'), // Valeur statique
+      ],
     ],
-    'locale' => [
-        'current' => 'fr', // Locale courante par défaut
-        'fallback' => 'en', // Langue de secours
-        'use_fallback' => true, // Utiliser le fallback si trad manquante
-        'strict' => false, // Si true, lance une exception si trad manquante
-        'allowed' => ['fr','en'], // Locales autorisées
-        'allow_unknown' => false, // Autorise des locales inconnues
-        'prevent_writing_unknown_locale' => true,
-        'missing_value' => null, // Valeur par défaut si traduction manquante
+
+    'fallback' => config('app.fallback_locale', 'fr'),
+
+    'use_fallback' => [
+      'auto' => true,      // $model->title
+      'forced' => false,   // $model->useLocale('en')
+      'explicit' => false, // $model->translation('en')
     ],
-        'eloquent' => [
-        'autoload' => true, // Eager-load automatique des traductions
-        'dynamic_access' => true, // $model->title accède directement à la trad
-        'relation' => 'translations', // Nom de la relation
-    ],
-        'cache' => [
-        'enabled' => true, // Cache de requêtes activé
-        'ttl' => 3600, // Durée de vie du cache (secondes)
-    ]
+
+    'strict' => false, // Lance une exception si la traduction est manquante
+
+    'allowed' => null, // Liste des locales autorisées (null = toutes)
+
+    'allow_unknown' => false, // Permet d'écrire des locales non listées dans 'allowed'
+
+    'missing_value' => null, // Valeur retournée si la traduction est manquante
+
+    'prevent_writing_unknown_locale' => false, // Empêche l'écriture si la locale n'est pas autorisée
+  ],
+
+  /*
+    |--------------------------------------------------------------------------
+    | Cache configuration
+    |--------------------------------------------------------------------------
+    */
+  'cache' => [
+    'enabled' => true, // Activer le cache des traductions
+    'store' => null, // null = valeur par défaut de l'application
+    'prefix' => 'db-translatable', // Préfixe des clés de cache
+    'ttl' => 3600, // en secondes
+  ],
+
+  /*
+    |--------------------------------------------------------------------------
+    | Eloquent behavior
+    |--------------------------------------------------------------------------
+    */
+  'eloquent' => [
+    'autoload' => true, // Eager load des traductions
+    'relation' => 'translations', // Nom de la relation
+    'dynamic_access' => true, // Accès direct via $model->attribute
+  ],
 ];
+
+```
+
+🌍 Gestion de la langue
+
+Le package permet de définir la langue de manière persistante ou temporaire via le LocaleResolver.
+Utilisation du Helper
+
+Le helper db_translatable() est le moyen le plus rapide d'interagir avec la configuration.
+
+```php
+// Définir la langue (sera stockée en cookie/session selon le driver)
+db_translatable()->setCurrentLocale('en');
+
+// Récupérer la langue active
+echo db_translatable()->current();
+
+```
+
+Utilisation de la Facade
+
+```php
+use DbTranslatable\Facades\LocaleResolver;
+
+LocaleResolver::setCurrentLocale('es');
+
+echo LocaleResolver::current();
 ```
 
 ## 📖 Utilisation Standard

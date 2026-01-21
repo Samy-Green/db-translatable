@@ -19,11 +19,14 @@ it('force temporairement une locale avec useLocale et resetLocale', function () 
 
   $post = Post::create(['slug' => 'force-locale']);
   $post->title = 'Bonjour FR';
+  expect($post->getLocaleToUse())->toBe('fr');
   $post->save();
+
 
   (new LocaleResolver())->setCurrentLocale("en");
 
   $post->useLocale('fr');
+  expect($post->getLocaleToUse())->toBe('fr');
   expect($post->title)->toBe('Bonjour FR');
 
   $post->resetLocale();

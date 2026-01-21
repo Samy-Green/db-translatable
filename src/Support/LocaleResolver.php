@@ -2,6 +2,8 @@
 
 namespace DbTranslatable\Support;
 
+use Illuminate\Support\Facades\Cookie;
+use Illuminate\Support\Facades\Session;
 use RuntimeException;
 
 enum TranslationReadMode: string
@@ -15,21 +17,71 @@ enum TranslationReadMode: string
 class LocaleResolver
 {
   /**
-   * Retourne la locale courante.
+   * Retourne la locale courante en fonction du driver configuré.
    */
   public function current(): string
   {
-    $resolver = config('db-translatable.locale.current');
+    $driver = config('db-translatable.locale.driver', 'static');
+    $locale = null;
 
-    $locale = is_callable($resolver)
-      ? $resolver()
-      : $resolver;
+    switch ($driver) {
+      case 'session':
+        $key = config('db-translatable.locale.drivers.session.key');
+        $locale = Session::get($key);
+        break;
+
+      case 'cookie':
+        $key = config('db-translatable.locale.drivers.cookie.key');
+
+        // 1. On regarde d'abord si on vient de le définir dans cette requête (file d'attente)
+        $locale = Cookie::queued($key)?->getValue();
+
+        // 2. Si non, on regarde si le navigateur nous l'a envoyé
+        if (!$locale) {
+          $locale = Cookie::get($key);
+        }
+        break;
+
+      case 'static':
+        $locale = config('db-translatable.locale.drivers.static.value');
+        break;
+    }
+
+    // Si le driver n'a rien renvoyé, on prend la valeur par défaut
+    $locale = $locale ?: config('db-translatable.locale.default');
 
     if (empty($locale)) {
-      throw new RuntimeException("La locale courante n'est pas définie !");
+      throw new RuntimeException("La locale courante n'a pas pu être résolue !");
     }
+
     return (string) $locale;
   }
+
+  /**
+   * Définit la locale courante selon le driver actif.
+   */
+  public function setCurrentLocale(string $locale): void
+  {
+    $driver = config('db-translatable.locale.driver', 'static');
+
+    switch ($driver) {
+      case 'session':
+        $key = config('db-translatable.locale.drivers.session.key');
+        Session::put($key, $locale);
+        break;
+
+      case 'cookie':
+        $key = config('db-translatable.locale.drivers.cookie.key');
+        $minutes = config('db-translatable.locale.drivers.cookie.minutes', 525600);
+        Cookie::queue($key, $locale, $minutes);
+        break;
+
+      case 'static':
+        config(['db-translatable.locale.drivers.static.value' => $locale]);
+        break;
+    }
+  }
+
 
   /**
    * Retourne la locale de fallback.
@@ -112,15 +164,6 @@ class LocaleResolver
     }
 
     return null;
-  }
-
-  /**
-   * Définit la locale courante dans la config.
-   */
-  public function setCurrentLocale(string|callable $locale): void
-  {
-    // Modifie la config “courante”
-    config(['db-translatable.locale.current' => $locale]);
   }
 
   /**
