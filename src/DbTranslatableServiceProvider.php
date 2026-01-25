@@ -27,6 +27,7 @@ class DbTranslatableServiceProvider extends ServiceProvider
         \DbTranslatable\Commands\DbTranslatableInfoCommand::class,
         \DbTranslatable\Commands\MakeTranslationMigration::class,
         \DbTranslatable\Commands\MakeTranslationModel::class,
+        \DbTranslatable\Commands\MigrateTranslations::class,
       ]);
 
       // Publication config

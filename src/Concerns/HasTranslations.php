@@ -323,39 +323,44 @@ trait HasTranslations
   public function getTranslatedAttribute(string $key)
   {
     $translations = $this->getLoadedTranslations();
-
     $resolver = $this->localeResolver();
 
-    // 1. locale courante ou forcée
+    // 1. Tentative avec la locale courante ou forcée
     $locale = $this->resolveLocale();
+    $translation = $translations->firstWhere($this->getLocaleColumn(), $locale);
 
-    $translation = $translations->firstWhere(
-      $this->getLocaleColumn(),
-      $locale
-    );
+    // 2. Si pas de traduction, on entame la cascade de fallbacks
+    if (!$translation && $this->shouldUseFallback()) {
+      $fallbackLocales = $resolver->fallbacksFor($locale);
 
-    // 2. fallback si configuré
-    if (
-      ! $translation &&
-      (
-        ($this->forcedLocale === null && $resolver->useFallback(TranslationReadMode::AUTO)) ||
-        ($this->forcedLocale !== null && $resolver->useFallback(TranslationReadMode::FORCED))
-      )
-    ) {
-      $translation = $translations->firstWhere(
-        $this->getLocaleColumn(),
-        $resolver->fallback()
-      );
+      foreach ($fallbackLocales as $fallbackLocale) {
+        $translation = $translations->firstWhere($this->getLocaleColumn(), $fallbackLocale);
+
+        // Si on a trouvé une traduction pour cette langue de repli, on s'arrête
+        if ($translation) {
+          break;
+        }
+      }
     }
 
-    if (! $translation && $resolver->strict()) {
-      throw new RuntimeException("Traduction manquante pour [$key]");
+    // 3. Gestion de l'erreur stricte
+    if (!$translation && $resolver->strict()) {
+      throw new RuntimeException("Traduction manquante pour [$key] après épuisement des fallbacks.");
     }
 
-    return $translation?->{$key}
-      ?? $this->localeResolver()->getMissingValue();
+    return $translation?->{$key} ?? $this->localeResolver()->getMissingValue();
   }
 
+  /**
+   * Helper interne pour vérifier si le mode fallback est activé
+   */
+  protected function shouldUseFallback(): bool
+  {
+    $resolver = $this->localeResolver();
+
+    return ($this->forcedLocale === null && $resolver->useFallback(TranslationReadMode::AUTO)) ||
+      ($this->forcedLocale !== null && $resolver->useFallback(TranslationReadMode::FORCED));
+  }
 
   /**
    * Définit la valeur traduite d'un attribut
@@ -391,7 +396,7 @@ trait HasTranslations
   /**
    * Classe du modèle de traduction.
    */
-  protected function getTranslationModelClass(): string
+  public function getTranslationModelClass(): string
   {
     if (property_exists($this, 'translationModel')) {
       return $this->translationModel;
@@ -403,7 +408,7 @@ trait HasTranslations
   /**
    * Nom de la clé étrangère dans la table de traduction.
    */
-  protected function getTranslationForeignKey(): string
+  public function getTranslationForeignKey(): string
   {
     return config('db-translatable.tables.foreign_key')
       ?? $this->getForeignKey();
@@ -613,32 +618,26 @@ trait HasTranslations
     }
 
     $this->assertLocaleAllowed($locale);
-
     $translations = $this->getLoadedTranslations();
 
-    $translation = $translations->firstWhere(
-      $this->getLocaleColumn(),
-      $locale
-    );
+    // 1. Langue demandée
+    $translation = $translations->firstWhere($this->getLocaleColumn(), $locale);
 
-    // fallback explicite uniquement si demandé
-    if (! $translation && $useFallback) {
-      $translation = $translations->firstWhere(
-        $this->getLocaleColumn(),
-        $this->localeResolver()->fallback()
-      );
+    // 2. Cascade de fallbacks si demandé et absent
+    if (!$translation && $useFallback) {
+      $fallbacks = $this->localeResolver()->fallbacksFor($locale);
+      foreach ($fallbacks as $fallbackLocale) {
+        $translation = $translations->firstWhere($this->getLocaleColumn(), $fallbackLocale);
+        if ($translation) break;
+      }
     }
 
-    if (! $translation && $this->localeResolver()->strict()) {
-      throw new RuntimeException("Traduction [$locale] manquante");
+    if (!$translation && $this->localeResolver()->strict()) {
+      throw new RuntimeException("Traduction [$locale] manquante (replis inclus)");
     }
 
-
-    return $translation?->{$key}
-      ?? $this->localeResolver()->getMissingValue();
+    return $translation?->{$key} ?? $this->localeResolver()->getMissingValue();
   }
-
-
 
   /**
    * Définit la valeur traduite pour une locale donnée.

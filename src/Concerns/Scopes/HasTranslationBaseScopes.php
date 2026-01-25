@@ -10,49 +10,68 @@ use Illuminate\Database\Eloquent\Builder;
 trait HasTranslationBaseScopes
 {
   /**
+   * Résout la liste des locales à interroger (Locale cible + Fallbacks si activé).
+   */
+  protected function getLocalesForScope(?string $locale): array
+  {
+    $current = $locale ?? $this->localeResolver()->current();
+
+    // Si la config interdit les fallbacks dans les scopes, on reste sur la locale unique
+    if (!config('db-translatable.eloquent.use_fallback_in_scopes', false)) {
+      return [$current];
+    }
+
+    // On fusionne la locale actuelle avec sa cascade de replis
+    return array_unique(array_merge(
+      [$current],
+      $this->localeResolver()->fallbacksFor($current)
+    ));
+  }
+
+  /**
    * Scope générique pour les colonnes traduites (T).
    */
   public function scopeWhereT(Builder $query, $column, $operator = null, $value = null, $locale = null): Builder
   {
     [$value, $operator] = $this->normalizeTArgs($operator, $value);
-    $locale = $locale ?? $this->localeResolver()->current();
+    $locales = $this->getLocalesForScope($locale);
 
-    return $query->whereHas($this->getTranslationsRelationName(), function ($q) use ($column, $operator, $value, $locale) {
+    return $query->whereHas($this->getTranslationsRelationName(), function ($q) use ($column, $operator, $value, $locales) {
       $q->where($column, $operator, $value)
-        ->where($this->getLocaleColumn(), $locale);
+        ->whereIn($this->getLocaleColumn(), $locales);
     });
   }
 
   public function scopeOrWhereT(Builder $query, $column, $operator = null, $value = null, $locale = null): Builder
   {
     [$value, $operator] = $this->normalizeTArgs($operator, $value);
-    $locale = $locale ?? $this->localeResolver()->current();
+    $locales = $this->getLocalesForScope($locale);
 
-    return $query->orWhereHas($this->getTranslationsRelationName(), function ($q) use ($column, $operator, $value, $locale) {
+    return $query->orWhereHas($this->getTranslationsRelationName(), function ($q) use ($column, $operator, $value, $locales) {
       $q->where($column, $operator, $value)
-        ->where($this->getLocaleColumn(), $locale);
+        ->whereIn($this->getLocaleColumn(), $locales);
     });
   }
 
   public function scopeWhereNotT(Builder $query, $column, $operator = null, $value = null, $locale = null): Builder
   {
     [$value, $operator] = $this->normalizeTArgs($operator, $value);
-    $locale = $locale ?? $this->localeResolver()->current();
+    $locales = $this->getLocalesForScope($locale);
 
-    return $query->whereDoesntHave($this->getTranslationsRelationName(), function ($q) use ($column, $operator, $value, $locale) {
+    return $query->whereDoesntHave($this->getTranslationsRelationName(), function ($q) use ($column, $operator, $value, $locales) {
       $q->where($column, $operator, $value)
-        ->where($this->getLocaleColumn(), $locale);
+        ->whereIn($this->getLocaleColumn(), $locales);
     });
   }
 
   public function scopeOrWhereNotT(Builder $query, $column, $operator = null, $value = null, $locale = null): Builder
   {
     [$value, $operator] = $this->normalizeTArgs($operator, $value);
-    $locale = $locale ?? $this->localeResolver()->current();
+    $locales = $this->getLocalesForScope($locale);
 
-    return $query->orWhereDoesntHave($this->getTranslationsRelationName(), function ($q) use ($column, $operator, $value, $locale) {
+    return $query->orWhereDoesntHave($this->getTranslationsRelationName(), function ($q) use ($column, $operator, $value, $locales) {
       $q->where($column, $operator, $value)
-        ->where($this->getLocaleColumn(), $locale);
+        ->whereIn($this->getLocaleColumn(), $locales);
     });
   }
 
@@ -61,26 +80,22 @@ trait HasTranslationBaseScopes
    */
   public function scopeWhereNullT(Builder $query, $column, $locale = null): Builder
   {
-    $locale = $locale ?? $this->localeResolver()->current();
-    return $query->whereHas($this->getTranslationsRelationName(), fn($q) => $q->whereNull($column)->where($this->getLocaleColumn(), $locale));
+    $locales = $this->getLocalesForScope($locale);
+    return $query->whereHas(
+      $this->getTranslationsRelationName(),
+      fn($q) =>
+      $q->whereNull($column)->whereIn($this->getLocaleColumn(), $locales)
+    );
   }
 
   public function scopeWhereNotNullT(Builder $query, $column, $locale = null): Builder
   {
-    $locale = $locale ?? $this->localeResolver()->current();
-    return $query->whereHas($this->getTranslationsRelationName(), fn($q) => $q->whereNotNull($column)->where($this->getLocaleColumn(), $locale));
-  }
-
-  public function scopeOrWhereNullT(Builder $query, $column, $locale = null): Builder
-  {
-    $locale = $locale ?? $this->localeResolver()->current();
-    return $query->orWhereHas($this->getTranslationsRelationName(), fn($q) => $q->whereNull($column)->where($this->getLocaleColumn(), $locale));
-  }
-
-  public function scopeOrWhereNotNullT(Builder $query, $column, $locale = null): Builder
-  {
-    $locale = $locale ?? $this->localeResolver()->current();
-    return $query->orWhereHas($this->getTranslationsRelationName(), fn($q) => $q->whereNotNull($column)->where($this->getLocaleColumn(), $locale));
+    $locales = $this->getLocalesForScope($locale);
+    return $query->whereHas(
+      $this->getTranslationsRelationName(),
+      fn($q) =>
+      $q->whereNotNull($column)->whereIn($this->getLocaleColumn(), $locales)
+    );
   }
 
   /**
@@ -88,30 +103,36 @@ trait HasTranslationBaseScopes
    */
   public function scopeWhereBetweenT(Builder $query, string $column, array $values, ?string $locale = null): Builder
   {
-    $locale = $locale ?? $this->localeResolver()->current();
-    return $query->whereHas($this->getTranslationsRelationName(), fn($q) => $q->whereBetween($column, $values)->where($this->getLocaleColumn(), $locale));
+    $locales = $this->getLocalesForScope($locale);
+    return $query->whereHas(
+      $this->getTranslationsRelationName(),
+      fn($q) =>
+      $q->whereBetween($column, $values)->whereIn($this->getLocaleColumn(), $locales)
+    );
   }
 
   /**
-   * OrderBy translation
+   * OrderBy translation avec support Fallback (Simplifié)
    */
   public function scopeOrderByT(Builder $query, string $column, string $direction = 'asc', ?string $locale = null): Builder
   {
-    $locale = $locale ?? $this->localeResolver()->current();
+    $locales = $this->getLocalesForScope($locale);
     $table = $this->getTable();
     $translationTable = $this->translations()->getRelated()->getTable();
     $foreignKey = $this->getTranslationForeignKey();
+    $localeCol = $this->getLocaleColumn();
 
-    return $query->leftJoin($translationTable, function ($join) use ($table, $translationTable, $foreignKey, $locale) {
+    return $query->leftJoin($translationTable, function ($join) use ($table, $translationTable, $foreignKey, $locales, $localeCol) {
       $join->on("{$table}.id", '=', "{$translationTable}.{$foreignKey}")
-        ->where("{$translationTable}.{$this->getLocaleColumn()}", '=', $locale);
+        ->whereIn("{$translationTable}.{$localeCol}", $locales);
     })
-      ->select("{$table}.*") // On ne veut que les colonnes du modèle principal
-      ->groupBy("{$table}.id") // Sécurité anti-doublons
+      ->select("{$table}.*")
+      ->groupBy("{$table}.id")
       ->orderBy("{$translationTable}.{$column}", $direction);
   }
 
   /* ---------------- SMART SCOPES ---------------- */
+
   public function scopeWhereSmart(Builder $query, string $column, $operator = null, $value = null, ?string $locale = null): Builder
   {
     return $this->isTranslatableAttribute($column)
@@ -147,7 +168,8 @@ trait HasTranslationBaseScopes
       : $query->orderBy($column, $direction);
   }
 
-  /* ---------------- HELPER ---------------- */
+  /* ---------------- HELPERS ---------------- */
+
   protected function normalizeTArgs($operator, $value): array
   {
     if (func_num_args() === 1 || $value === null) {

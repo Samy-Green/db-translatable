@@ -119,11 +119,41 @@ class LocaleResolver
   }
 
   /**
-   * Retourne la locale de fallback.
+   * Résout la liste ordonnée des locales de repli.
+   */
+  public function fallbacksFor(string $currentLocale): array
+  {
+    $fallbacks = [];
+
+    // 1. Récupérer le mapping spécifique (string ou array)
+    $specific = config("db-translatable.locale.map_fallbacks.$currentLocale");
+    if ($specific) {
+      $fallbacks = array_merge($fallbacks, (array) $specific);
+    }
+
+
+    // 2. Ajouter les fallbacks globaux (string ou array)
+    $global = config('db-translatable.locale.fallback');
+    if ($global) {
+      $fallbacks = array_merge($fallbacks, (array) $global);
+    }
+
+    // 3. Nettoyage : retirer les valeurs vides, les doublons, et la locale actuelle
+    return array_values(array_unique(array_filter($fallbacks, function ($loc) use ($currentLocale) {
+      return !empty($loc) && $loc !== $currentLocale;
+    })));
+  }
+
+  /**
+   * Retourne la locale de fallback principale (pour compatibilité ascendante).
    */
   public function fallback(): string
   {
-    return (string) config('db-translatable.locale.fallback');
+    $global = config('db-translatable.locale.fallback');
+    if (is_array($global)) {
+      return $global[0];
+    }
+    return (string) $global;
   }
 
   /**

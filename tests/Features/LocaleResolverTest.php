@@ -51,7 +51,7 @@ it('resolve retourne fallback si la traduction n’existe pas', function () {
 it('resolve lève une exception si strict activé et traduction manquante', function () {
   // Activer strict
   config()->set('db-translatable.locale.strict', true);
-  config()->set('db-translatable.locale.fallback', value: null);
+  config()->set('db-translatable.locale.fallback', null);
 
   $resolver = new LocaleResolver();
 

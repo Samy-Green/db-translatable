@@ -16,6 +16,8 @@ beforeEach(function () {
 //---------------------------------------------------------------------
 it('force temporairement une locale avec useLocale et resetLocale', function () {
   (new LocaleResolver())->setCurrentLocale("fr");
+  config()->set('db-translatable.locale.use_fallback', null);
+
 
   $post = Post::create(['slug' => 'force-locale']);
   $post->title = 'Bonjour FR';
@@ -69,7 +71,7 @@ it('exécute un callback avec une locale forcée et restaure l\'ancienne', funct
   $post->title = 'Titre initial';
   $post->save();
   (new LocaleResolver())->setCurrentLocale("en");
-
+  config()->set('db-translatable.locale.use_fallback', false);
   $post->withLocale('fr', function ($m) {
     $m->title = 'Bonjour';
     expect($m->title)->toBe('Bonjour');

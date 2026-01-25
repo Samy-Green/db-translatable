@@ -93,10 +93,21 @@ return [
 
 
     /*
-    | Locale de fallback si une traduction est absente
+    | Locale(s) de fallback globale(s)
+    | Peut être une chaîne 'fr' ou un tableau ['fr', 'en']
     */
-    'fallback' => config('app.fallback_locale', 'fr'),
+    'fallback' => ['en', 'fr'],
 
+    /*
+    | Fallbacks spécifiques par langue (Prioritaires)
+    | Si la langue courante est 'es', on cherchera d'abord en 'it', 
+    | puis on suivra la liste globale ci-dessus.
+    | String ou tableau
+    */
+    'map_fallbacks' => [
+      'en' => ['fr'],
+      'es' => 'fr',
+    ],
 
     /*
     | Indique si le fallback doit être utilisé quand la traduction
@@ -203,6 +214,12 @@ return [
     | Exemple : $model->title au lieu de $model->getTranslatedAttribute('title')
     */
     'dynamic_access' => true,
+
+    /*
+    | Détermine si les scopes (whereT, orderByT) doivent utiliser
+    | la cascade de fallbacks définie dans la configuration.
+    */
+    'use_fallback_in_scopes' => false,
   ],
 
 
