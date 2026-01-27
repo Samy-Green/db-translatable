@@ -15,6 +15,27 @@ use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 
+/**
+ * Trait pour gérer les traductions de modèles Eloquent
+ * 
+ * @property-read array $available_locales Liste des locales disponibles pour ce modèle
+ * @property ?string $translationModel - Modèle de traduction
+ * @property ?array $skippedGetters - Attributs à ignorer pour les getters
+ * @property ?array $skippedSetters - Attributs à ignorer pour les setters
+ * 
+ * @method \Illuminate\Database\Eloquent\Relations\HasMany translations()
+ * @method \DbTranslatable\Support\TranslationProxy translation(string $locale)
+ * @method static useLocale(string $locale)
+ * @method static resetLocale()
+ * @method array getTranslations(?string $key = null)
+ * @method array getAvailableLocales()
+ * @method bool hasLocale(string $locale)
+ * @method void deleteTranslation(string|array $locales)
+ * @method void deleteTranslationsExcept(string|array $locales)
+ * @method withLocale(string $locale, callable $callback)
+ * 
+ * @mixin \Illuminate\Database\Eloquent\Model
+ */
 trait HasTranslations
 {
   use HasTranslationScopes;

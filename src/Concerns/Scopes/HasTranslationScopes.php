@@ -5,6 +5,39 @@ namespace DbTranslatable\Concerns\Scopes;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
+ * Scopes complets pour les traductions
+ * 
+ * @method \Illuminate\Database\Eloquent\Builder whereAnyT(array $columns, $operator = null, $value = null, $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereAllT(array $columns, $operator = null, $value = null, $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereAnySmart(array $columns, $operator = null, $value = null, $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereAllSmart(array $columns, $operator = null, $value = null, $locale = null)
+ * 
+ * @method \Illuminate\Database\Eloquent\Builder searchT(string|callable $column, string $search = '', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder searchAnyT(array $columns, string $search, ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder searchSmart(string|callable $column, string $search = '', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder searchAnySmart(array $columns, string $search, ?string $locale = null)
+ * 
+ * @method \Illuminate\Database\Eloquent\Builder hasTranslation(?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder doesntHaveTranslation(?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder hasTranslations(array $locales)
+ * @method \Illuminate\Database\Eloquent\Builder hasAnyTranslation(array $locales)
+ * @method \Illuminate\Database\Eloquent\Builder doesntHaveAnyTranslation(array $locales)
+ * 
+ * @method \Illuminate\Database\Eloquent\Builder whereTranslationComplete(?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereTranslationPartial(?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereTranslationEmpty(?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereAllTranslationsComplete(array $locales)
+ * 
+ * @method \Illuminate\Database\Eloquent\Builder whereColumnTranslated(string|callable $column, ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereColumnNotTranslated(string|callable $column, ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereColumnsTranslated(array $columns, ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereAnyColumnTranslated(array $columns, ?string $locale = null)
+ * 
+ * @method \Illuminate\Database\Eloquent\Builder withTranslationCount()
+ * @method \Illuminate\Database\Eloquent\Builder hasExactlyTranslations(int $count)
+ * @method \Illuminate\Database\Eloquent\Builder hasMinTranslations(int $count)
+ * @method \Illuminate\Database\Eloquent\Builder hasMaxTranslations(int $count)
+ * 
  * @internal
  */
 trait HasTranslationScopes

@@ -92,7 +92,7 @@ class LocaleResolver
   /**
    * Vérifie si la locale fournie est autorisée selon la configuration.
    */
-  protected function assertLocaleIsAllowed(string $locale): void
+  public function assertLocaleIsAllowed(string $locale): void
   {
     $allowed = config('db-translatable.locale.allowed');
     $allowUnknown = config('db-translatable.locale.allow_unknown', false);

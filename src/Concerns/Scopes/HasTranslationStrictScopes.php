@@ -5,11 +5,26 @@ namespace DbTranslatable\Concerns\Scopes;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Scopes stricts (sans fallback) pour les traductions.
- * Ces scopes recherchent UNIQUEMENT dans la locale spécifiée,
- * sans cascade de repli.
+ * Scopes stricts (sans fallback) pour les traductions
  * 
- * @internal
+ * @method \Illuminate\Database\Eloquent\Builder whereStrictT(string|callable $column, $operator = null, $value = null, $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder orWhereStrictT(string|callable $column, $operator = null, $value = null, $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereNotStrictT(string|callable $column, $operator = null, $value = null, $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereNullStrictT(string|callable $column, $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereNotNullStrictT(string|callable $column, $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereBetweenStrictT(string|callable $column, array $values = [], ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereInStrictT(string|callable $column, array $values = [], ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereLikeStrictT(string|callable $column, string $value = '', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder searchStrictT(string|callable $column, string $search = '', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder orderByStrictT(string $column, string $direction = 'asc', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder latestStrictT(string $column = 'created_at', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder oldestStrictT(string $column = 'created_at', ?string $locale = null)
+ * 
+ * @method \Illuminate\Database\Eloquent\Builder whereStrictSmart(string|callable $column, $operator = null, $value = null, ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereNotStrictSmart(string|callable $column, $operator = null, $value = null, ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder orderByStrictSmart(string $column, string $direction = 'asc', ?string $locale = null)
+ *
+ * @internal description
  */
 trait HasTranslationStrictScopes
 {

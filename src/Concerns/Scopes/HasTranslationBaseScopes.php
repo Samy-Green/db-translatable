@@ -4,7 +4,38 @@ namespace DbTranslatable\Concerns\Scopes;
 
 use Illuminate\Database\Eloquent\Builder;
 
+
 /**
+ * Scopes de base pour les traductions
+ * 
+ * @method \Illuminate\Database\Eloquent\Builder whereT(string|callable $column, $operator = null, $value = null, $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder orWhereT(string|callable $column, $operator = null, $value = null, $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereNotT(string|callable $column, $operator = null, $value = null, $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereNullT(string|callable $column, $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereNotNullT(string|callable $column, $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereBetweenT(string|callable $column, array $values = [], ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereNotBetweenT(string|callable $column, array $values = [], ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereInT(string|callable $column, array $values = [], ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereNotInT(string|callable $column, array $values = [], ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereLikeT(string|callable $column, string $value = '', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder orderByT(string $column, string $direction = 'asc', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder latestT(string $column = 'created_at', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder oldestT(string $column = 'created_at', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder groupByT(string $column, ?string $locale = null)
+ * 
+ * @method \Illuminate\Database\Eloquent\Builder whereSmart(string|callable $column, $operator = null, $value = null, ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereNotSmart(string|callable $column, $operator = null, $value = null, ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder orWhereSmart(string|callable $column, $operator = null, $value = null, ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereNullSmart(string|callable $column, ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereNotNullSmart(string|callable $column, ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereBetweenSmart(string|callable $column, array $values = [], ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereInSmart(string|callable $column, array $values = [], ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder whereLikeSmart(string|callable $column, string $value = '', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder orderBySmart(string $column, string $direction = 'asc', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder latestSmart(string $column = 'created_at', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder oldestSmart(string $column = 'created_at', ?string $locale = null)
+ * @method \Illuminate\Database\Eloquent\Builder groupBySmart(string $column, ?string $locale = null)
+ * 
  * @internal
  */
 trait HasTranslationBaseScopes

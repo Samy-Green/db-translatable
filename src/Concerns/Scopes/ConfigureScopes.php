@@ -5,9 +5,14 @@ namespace DbTranslatable\Concerns\Scopes;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
+ * Configuration des scopes
+ * 
+ * @method \Illuminate\Database\Eloquent\Builder forLocale(?string $locale, ?callable $callback = null, bool $reset = false)
+ * @method \Illuminate\Database\Eloquent\Builder withoutFallbacks(?callable $callback = null, bool $reset = false)
+ * @method \Illuminate\Database\Eloquent\Builder withFallbacks(null|string|array $locales = null, ?callable $callback = null, bool $reset = false)
+ *
  * @internal
  */
-
 trait ConfigureScopes
 {
   /**
@@ -26,6 +31,10 @@ trait ConfigureScopes
    */
   public function scopeForLocale(Builder $query, ?string $locale, ?callable $callback = null, bool $reset = false): Builder
   {
+    if ($locale !== null) {
+      db_translatable()->assertLocaleIsAllowed($locale);
+    }
+
     // 1. On sauvegarde l'ancienne valeur pour le reset
     $previousLocale = property_exists($query, '_queryLocale') ? $query->_queryLocale : null;
 
@@ -100,11 +109,16 @@ trait ConfigureScopes
 
   protected function getLocalesForScope(?string $locale, ?Builder $query = null): array
   {
+
     // 1. Déterminer la locale de base
     // Priorité : queryWithLocale() > paramètre $locale > Resolver global
     $current = ($query && isset($query->_queryLocale))
       ? $query->_queryLocale
       : ($locale ?? $this->localeResolver()->current());
+
+    if ($locale !== null) {
+      db_translatable()->assertLocaleIsAllowed($locale);
+    }
 
     // 2. Gestion stricte du "Sans Fallback"
     if ($query && isset($query->_disableFallback) && $query->_disableFallback === true) {
