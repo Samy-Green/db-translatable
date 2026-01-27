@@ -14,19 +14,20 @@ use Illuminate\Database\Eloquent\Model;
  */
 class TranslationProxy
 {
-  /**
-   * @param Model $model  Le modèle parent
-   * @param string $locale La locale ciblée
-   */
   public function __construct(
     protected Model $model,
     protected string $locale
   ) {}
 
   /**
-   * Accès en lecture :
-   * $model->translation('en')->title
+   * Récupère l'instance réelle du modèle de traduction.
    */
+  protected function getTranslationInstance(): Model
+  {
+    // On utilise la méthode existante de ton trait pour récupérer ou créer l'objet
+    return $this->model->getTranslationOrNew($this->locale);
+  }
+
   public function __get(string $key)
   {
     $useFallback = (new LocaleResolver())->useFallback(TranslationReadMode::EXPLICIT);
@@ -34,13 +35,24 @@ class TranslationProxy
       ->getTranslatedAttributeForLocale($key, $this->locale, $useFallback);
   }
 
-  /**
-   * Accès en écriture :
-   * $model->translation('en')->title = 'Hello'
-   */
   public function __set(string $key, $value)
   {
     $this->model
       ->setTranslatedAttributeForLocale($key, $value, $this->locale);
+  }
+
+  /**
+   * Redirige les appels de méthodes (save, update, delete, touch...)
+   * vers l'instance de traduction réelle.
+   */
+  public function __call(string $method, array $arguments)
+  {
+    $translation = $this->getTranslationInstance();
+
+    // On appelle la méthode sur le modèle de traduction (ex: PostTranslation)
+    $result = $translation->$method(...$arguments);
+
+    // Si la méthode renvoie l'instance (fluent API), on renvoie le proxy pour chaîner
+    return $result === $translation ? $this : $result;
   }
 }

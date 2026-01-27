@@ -25,7 +25,6 @@ trait HasTranslations
    */
   protected ?string $forcedLocale = null;
 
-
   /**
    * Boot du trait.
    * On enregistre ici tous les hooks Eloquent nécessaires.
@@ -158,6 +157,24 @@ trait HasTranslations
     });
   }
 
+  /**
+   * Récupère la traduction pour une locale ou en crée une nouvelle instance.
+   */
+  public function getTranslationOrNew(string $locale): Model
+  {
+    // 1. Chercher dans les traductions déjà chargées (pour la performance)
+    $translation = $this->translations->firstWhere($this->getLocaleColumn(), $locale);
+
+    if (!$translation) {
+      // 2. Créer une nouvelle instance avec la locale et la clé étrangère pré-remplies
+      $translation = $this->translations()->getRelated()->newInstance([
+        $this->getLocaleColumn() => $locale,
+        $this->getTranslationForeignKey() => $this->getAttribute($this->getKeyName()),
+      ]);
+    }
+
+    return $translation;
+  }
 
   /**
    * Supprime les traductions associées au modèle.
@@ -279,6 +296,11 @@ trait HasTranslations
    */
   public function getAttribute($key)
   {
+    // 1. Vérification des exclusions spécifiques au getter
+    if (in_array($key, $this->getSkippedGetters())) {
+      return parent::getAttribute($key);
+    }
+
     if (
       config('db-translatable.eloquent.dynamic_access') &&
       $this->isTranslatableAttribute($key)
@@ -294,6 +316,11 @@ trait HasTranslations
    */
   public function setAttribute($key, $value)
   {
+    // 1. Vérification des exclusions spécifiques au setter
+    if (in_array($key, $this->getSkippedSetters())) {
+      return parent::setAttribute($key, $value);
+    }
+
     if ($this->isTranslatableAttribute($key)) {
       $this->setTranslatedAttributeValue($key, $value);
       return $this;
@@ -303,9 +330,35 @@ trait HasTranslations
   }
 
   /**
+   * Récupère les colonnes à ignorer pour la lecture.
+   */
+  protected function getSkippedGetters(): array
+  {
+    $defaults = (array) config('db-translatable.eloquent.skipped_getters', []);
+
+    // On vérifie si la propriété existe sur le modèle (ex: protected $skippedGetters = [...])
+    $modelSpecific = property_exists($this, 'skippedGetters') ? (array) $this->skippedGetters : [];
+
+    return array_unique(array_merge($defaults, $modelSpecific));
+  }
+
+  /**
+   * Récupère les colonnes à ignorer pour l'écriture.
+   */
+  protected function getSkippedSetters(): array
+  {
+    $defaults = (array) config('db-translatable.eloquent.skipped_setters', []);
+
+    // On vérifie si la propriété existe sur le modèle (ex: protected $skippedSetters = [...])
+    $modelSpecific = property_exists($this, 'skippedSetters') ? (array) $this->skippedSetters : [];
+
+    return array_unique(array_merge($defaults, $modelSpecific));
+  }
+
+  /**
    * Vérifie si un attribut est traduisible.
    */
-  protected function isTranslatableAttribute(string $key): bool
+  public function isTranslatableAttribute(string $key): bool
   {
     return in_array($key, $this->getTranslatableAttributes(), true);
   }

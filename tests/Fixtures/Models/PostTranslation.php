@@ -9,7 +9,7 @@ class PostTranslation extends Model
 {
   // use SoftDeletes;
 
-  public $timestamps = false;
+  public $timestamps = true;
 
   protected $fillable = [
     'locale',

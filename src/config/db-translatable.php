@@ -220,54 +220,10 @@ return [
     | la cascade de fallbacks définie dans la configuration.
     */
     'use_fallback_in_scopes' => false,
-  ],
 
-
-  /*
-   * PAS ENCORE UTILISÉ
-   */
-
-  /*
-  |--------------------------------------------------------------------------
-  | Serialization
-  |--------------------------------------------------------------------------
-  |
-  | Contrôle comment les attributs traduits sont inclus lors
-  | de la conversion d'un modèle en tableau ou JSON
-  |
-  */
-  'serialization' => [
-
-    /*
-    | Ajouter les attributs traduits dans le tableau / JSON du modèle
-    */
-    'append' => true,
-
-    /*
-    | Inclure la locale dans chaque traduction lors de la sérialisation
-    */
-    'include_locale' => false,
-  ],
-
-  /*
-  |--------------------------------------------------------------------------
-  | Developer experience
-  |--------------------------------------------------------------------------
-  |
-  | Options pour le debug et le logging des traductions manquantes
-  |
-  */
-  'debug' => [
-
-    /*
-    | Activer le logging des traductions manquantes
-    */
-    'log_missing' => false,
-
-    /*
-    | Canal de logging à utiliser (null = canal par défaut)
-    */
-    'log_channel' => null,
+    //Permet d'ignorer certains champs lors d'accès ou modification dynamique
+    'skipped_getters' => [],
+    'skipped_setters' => ['created_at', 'updated_at', 'deleted_at'],
   ],
 
 ];

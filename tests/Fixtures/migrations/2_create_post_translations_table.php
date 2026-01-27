@@ -23,6 +23,8 @@ return new class extends Migration
       $table->integer('nb')->nullable();
       $table->text('content')->nullable();
 
+      $table->timestamps();
+
       $table->softDeletes();
 
       // Garde l'unicité du couple, mais attention au comportement des NULLs en SQL
