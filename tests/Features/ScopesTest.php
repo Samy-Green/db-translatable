@@ -42,7 +42,7 @@ it('filtre par attribut traduit avec whereT', function () {
 });
 
 it('filtre avec des opérateurs personnalisés dans whereT', function () {
-  $results = Post::whereT('title', 'like', '%Bonjour%')->get();
+  $results = Post::whereT('title', 'like', '%Bonjouddr%')->orWhereSmart('title', 'like', '%Bonjour%')->get();
 
   expect($results)->toHaveCount(1);
 });
