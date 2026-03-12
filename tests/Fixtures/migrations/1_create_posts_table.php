@@ -12,6 +12,8 @@ return new class extends Migration
       $table->id();
       $table->string('slug')->unique();
       $table->integer('order')->default(0);
+      $table->float('price')->nullable();
+
       $table->softDeletes();  // pour SoftDeletes
       $table->timestamps();
     });

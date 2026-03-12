@@ -19,9 +19,12 @@ return new class extends Migration
         ->onDelete('cascade');
 
       $table->string('locale', 5);
-      $table->string('title');
+      $table->string('title')->nullable();
       $table->integer('nb')->nullable();
       $table->text('content')->nullable();
+
+      $table->string('status')->nullable();
+      $table->date('published_at')->nullable();
 
       $table->timestamps();
 

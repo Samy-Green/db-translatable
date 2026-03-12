@@ -17,11 +17,16 @@ class Post extends Model
     'title',
     'content',
     'nb',
+    'status',
+    'price',
+    'published_at',
   ];
 
   public $translatable = [
     'title',
     'content',
     'nb',
+    'status',
+    'published_at',
   ];
 }

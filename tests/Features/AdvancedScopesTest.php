@@ -10,40 +10,44 @@ beforeEach(function () {
   LocaleResolver::setCurrentLocale("fr");
 
   // Post 1 : FR + EN
-  $post1 = Post::create(['slug' => 'article-1', 'order' => 1]);
+  $post1 = Post::create(['slug' => 'article-1', 'order' => 1, 'price' => 10]);
   $post1->translations()->createMany([
-    ['locale' => 'fr', 'title' => 'Bonjour le monde', 'content' => 'Contenu Français', 'nb' => 5],
-    ['locale' => 'en', 'title' => 'Hello World', 'content' => 'English Content', 'nb' => 10],
+    ['locale' => 'fr', 'title' => 'Bonjour le monde', 'content' => 'Contenu Français', 'nb' => 5, 'status' => 'draft', 'published_at' => now()],
+    ['locale' => 'en', 'title' => 'Hello World', 'content' => 'English Content', 'nb' => 10, 'status' => 'draft', 'published_at' => now()],
   ]);
 
   // Post 2 : FR + EN + DE
-  $post2 = Post::create(['slug' => 'article-2', 'order' => 2]);
+  $post2 = Post::create(['slug' => 'article-2', 'order' => 2, 'price' => 10]);
   $post2->translations()->createMany([
-    ['locale' => 'fr', 'title' => 'Au revoir', 'content' => 'Contenu FR Français 2', 'nb' => 15],
-    ['locale' => 'en', 'title' => 'Goodbye', 'content' => 'English Content 2', 'nb' => 20],
-    ['locale' => 'de', 'title' => 'Auf Wiedersehen', 'content' => 'Deutscher Inhalt', 'nb' => 25],
+    ['locale' => 'fr', 'title' => 'Au revoir', 'content' => 'Contenu FR Français 2', 'nb' => 15, 'status' => 'draft', 'published_at' => now()],
+    ['locale' => 'en', 'title' => 'Goodbye', 'content' => 'English Content 2', 'nb' => 20, 'status' => 'draft', 'published_at' => now()],
+    ['locale' => 'de', 'title' => 'Auf Wiedersehen', 'content' => 'Deutscher Inhalt', 'nb' => 25, 'status' => 'draft', 'published_at' => now()],
   ]);
 
   // Post 3 : Seulement FR (traduction incomplète)
-  $post3 = Post::create(['slug' => 'article-3', 'order' => 3]);
+  $post3 = Post::create(['slug' => 'article-3', 'order' => 3, 'price' => 10]);
   $post3->translations()->create([
     'locale' => 'fr',
     'title' => 'Titre incomplet',
     'content' => null, // Content vide
     'nb' => 30,
+    'status' => 'draft',
+    'published_at' => now()
   ]);
 
   // Post 4 : Seulement EN
-  $post4 = Post::create(['slug' => 'article-4', 'order' => 4]);
+  $post4 = Post::create(['slug' => 'article-4', 'order' => 4, 'price' => 10]);
   $post4->translations()->create([
     'locale' => 'en',
     'title' => 'Only English',
     'content' => 'Only EN content',
     'nb' => 35,
+    'status' => 'draft',
+    'published_at' => now()
   ]);
 
   // Post 5 : Aucune traduction
-  Post::create(['slug' => 'article-5', 'order' => 5]);
+  Post::create(['slug' => 'article-5', 'order' => 5, 'price' => 10]);
 });
 
 /* ============================================
@@ -141,7 +145,7 @@ it('filtre avec whereBetweenT', function () {
 });
 
 it('filtre avec whereBetweenT avec fallbacks', function () {
-  $results = Post::withFallbacks()->whereBetweenT('nb', [10, 25])->get();
+  $results = Post::withFallbacks()->forLocale("en")->whereBetweenT('nb', [10, 25])->get();
   expect($results)->toHaveCount(2); // Post 1 (EN), Post 2 (FR, EN, DE)
 });
 

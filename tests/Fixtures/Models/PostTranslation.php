@@ -16,5 +16,7 @@ class PostTranslation extends Model
     'title',
     'content',
     'nb',
+    'status',
+    'published_at',
   ];
 }
