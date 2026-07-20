@@ -181,9 +181,12 @@ trait HasTranslations
   /**
    * Récupère la traduction pour une locale ou en crée une nouvelle instance.
    */
+  /**
+   * Récupère la traduction pour une locale ou en crée une nouvelle instance.
+   */
   public function getTranslationOrNew(string $locale): Model
   {
-    // 1. Chercher dans les traductions déjà chargées (pour la performance)
+    // 1. Chercher dans les traductions déjà chargées
     $translation = $this->translations->firstWhere($this->getLocaleColumn(), $locale);
 
     if (!$translation) {
@@ -192,6 +195,14 @@ trait HasTranslations
         $this->getLocaleColumn() => $locale,
         $this->getTranslationForeignKey() => $this->getAttribute($this->getKeyName()),
       ]);
+
+      // 3. 🛑 CORRECTIF : Assurer que la relation est initialisée et pousser le nouveau modèle dedans
+      $relationName = $this->getTranslationsRelationName();
+
+      $translations = $this->getRelationValue($relationName)
+        ?? $this->setRelation($relationName, collect())->getRelation($relationName);
+
+      $translations->push($translation);
     }
 
     return $translation;
