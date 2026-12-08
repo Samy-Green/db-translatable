@@ -1,8 +1,15 @@
 # DB-Translatable
 
+[![tests](https://github.com/Samy-Green/db-translatable/actions/workflows/tests.yml/badge.svg)](https://github.com/Samy-Green/db-translatable/actions/workflows/tests.yml)
+[![Latest Version](https://img.shields.io/packagist/v/bouleluciole/db-translatable.svg)](https://packagist.org/packages/bouleluciole/db-translatable)
+[![PHP](https://img.shields.io/packagist/php-v/bouleluciole/db-translatable.svg)](https://packagist.org/packages/bouleluciole/db-translatable)
+[![License](https://img.shields.io/packagist/l/bouleluciole/db-translatable.svg)](LICENSE)
+
 **DB-Translatable** est une solution robuste et performante pour gérer les traductions de vos modèles Eloquent dans des tables dédiées. Contrairement au stockage JSON, cette approche permet des recherches SQL natives, un typage strict et une intégrité référentielle totale.
 
 Le package respecte strictement les conventions **snake_case** et **lowercase** pour une compatibilité parfaite avec les outils comme Prisma ou les standards de bases de données modernes.
+
+> **Version 1.0** — nouvelle version majeure : corrections de sécurité et de performances, sérialisation des attributs traduits, duplication des traductions... Voir le [CHANGELOG](CHANGELOG.md) et le [guide de migration depuis 0.x](UPGRADE.md).
 
 ---
 
@@ -48,6 +55,8 @@ Le package respecte strictement les conventions **snake_case** et **lowercase** 
 ---
 
 ## 🚀 Installation
+
+**Prérequis :** PHP 8.2+ et Laravel 11, 12 ou 13.
 
 1. **Installer via Composer** :
 
@@ -153,7 +162,7 @@ Le fichier `config/db-translatable.php` centralise le comportement du package :
 
 ```php
 'eloquent' => [
-    // Chargement automatique des traductions
+    // Chargement anticipé des traductions (une requête par lot de modèles)
     'autoload' => true,
 
     // Nom de la relation
@@ -161,6 +170,9 @@ Le fichier `config/db-translatable.php` centralise le comportement du package :
 
     // Accès dynamique aux attributs ($model->title)
     'dynamic_access' => true,
+
+    // Attributs traduits inclus dans toArray() / toJson()
+    'serialize_translations' => true,
 
     // Utiliser les fallbacks dans les scopes
     'use_fallback_in_scopes' => false,
@@ -210,7 +222,7 @@ php artisan migrate
 
 Cela créera :
 
-- La table `posts_translations` avec les colonnes traduisibles
+- La table `post_translations` avec les colonnes traduisibles
 - Le modèle `PostTranslation`
 
 ### 3. Configuration avancée du modèle
@@ -228,7 +240,7 @@ class Post extends Model
 
     /**
      * Les attributs qui peuvent être traduits.
-     * Ces champs doivent exister dans la table 'posts_translations'.
+     * Ces champs doivent exister dans la table 'post_translations'.
      */
     protected array $translatable = [
         'title',
@@ -241,6 +253,12 @@ class Post extends Model
      * Par défaut : NomDuModele + 'Translation' (ex: PostTranslation).
      */
     protected string $translationModel = PostTranslation::class;
+
+    /**
+     * OPTIONNEL : Clé étrangère dans la table de traduction.
+     * Par défaut : configuration `tables.foreign_key`, sinon convention Laravel (post_id).
+     */
+    protected string $translationForeignKey = 'post_id';
 
     /**
      * OPTIONNEL : Liste des colonnes à ignorer lors de l'ACCÈS (getAttribute).
@@ -483,6 +501,8 @@ $post->delete();
 $post->forceDelete();
 ```
 
+> Les suppressions de traductions sont **définitives** (`forceDelete` si le modèle de traduction utilise `SoftDeletes`) et invalident le cache.
+
 ---
 
 ## 🔍 Informations et utilitaires
@@ -520,6 +540,37 @@ $foreignKey = $post->getTranslationForeignKey();  // 'post_id'
 
 // Classe du modèle de traduction
 $translationClass = $post->getTranslationModelClass();  // 'App\Models\PostTranslation'
+
+// Instance de traduction d'une locale (null si absente)
+$en = $post->getTranslation('en');
+
+// Instance existante ou nouvelle (non persistée) pour une locale
+$es = $post->getTranslationOrNew('es');
+
+// Des traductions ont-elles été modifiées sans être sauvegardées ?
+$post->hasDirtyTranslations();  // true / false
+```
+
+### Sérialisation (API, JSON)
+
+Les attributs traduits (locale courante, replis compris) sont ajoutés à `toArray()` / `toJson()`, en respectant `$hidden` et `$visible`. Les réponses JSON de vos contrôleurs les contiennent donc directement :
+
+```php
+$post->toArray();
+// ['id' => 1, 'slug' => 'hello', ..., 'title' => 'Bonjour', 'content' => '...']
+```
+
+La sérialisation ne lève jamais d'exception, même en mode strict. Pour la désactiver : `'eloquent.serialize_translations' => false`. Si la relation est chargée, elle apparaît aussi sous la clé `translations` (ajoutez-la à `$hidden` si besoin).
+
+### Duplication
+
+`replicate()` duplique aussi les traductions : la copie est indépendante de l'original.
+
+```php
+$copy = $post->replicate();
+$copy->slug = 'copie';
+$copy->title = 'Copie';   // ne modifie pas l'original
+$copy->save();            // enregistre la copie et toutes ses traductions
 ```
 
 ---
@@ -605,7 +656,7 @@ Post::groupByT('title')->get();
 
 #### Locale spécifique
 
-Tous les scopes `T` acceptent un paramètre `$locale` optionnel :
+Tous les scopes `T` acceptent un paramètre `$locale` optionnel. Il est **prioritaire** sur `forLocale()`, lui-même prioritaire sur la locale courante :
 
 ```php
 // Rechercher uniquement dans la locale 'en'
@@ -815,6 +866,8 @@ Post::whereAllStrictT(['title', 'content'], 'Test', locale: 'fr')->get();
 
 ### Configuration des scopes
 
+> Les options `forLocale()`, `withFallbacks()` et `withoutFallbacks()` sont attachées à la requête et transmises aux sous-requêtes des scopes composés (`whereAnyT`, `searchAnySmart`...). Elles s'appliquent aux scopes appelés **après** elles.
+
 #### Forcer une locale pour une requête
 
 ```php
@@ -883,13 +936,16 @@ php artisan translations:migrate Post --locale=fr
 # Forcer sans confirmation
 php artisan translations:migrate Post --force
 
+# Taille des lots (défaut : 500)
+php artisan translations:migrate Post --chunk=1000
+
 # Combiner les options
 php artisan translations:migrate --all --locale=en --force
 ```
 
 **Comment ça fonctionne :**
 
-1. La commande lit toutes les lignes de la table principale
+1. La commande lit toutes les lignes de la table principale (par lots, y compris les lignes soft-deleted)
 2. Pour chaque ligne, elle crée une traduction dans la locale spécifiée
 3. Les valeurs sont copiées depuis les colonnes traduisibles
 4. Utilise `updateOrInsert` pour éviter les doublons si relancée
@@ -898,7 +954,7 @@ php artisan translations:migrate --all --locale=en --force
 
 ```bash
 # Vous avez une table 'posts' avec title, content
-# Vous voulez migrer vers 'posts_translations'
+# Vous voulez migrer vers 'post_translations'
 php artisan translations:migrate Post --locale=fr
 ```
 
@@ -910,9 +966,9 @@ php artisan translations:migrate Post --locale=fr
 
 | Commande                             | Utilité                                                    |
 | ------------------------------------ | ---------------------------------------------------------- |
-| `make:translation-migration {model}` | Génère la migration SQL optimisée (BigInt/UUID/ULID).      |
+| `make:translation-migration {model}` | Génère la migration (clé BigInt/UUID/ULID/texte, colonnes nullables). `--force` : sans confirmation. |
 | `make:translation-migration --all`   | Génère les migrations pour tous les modèles traduisibles.  |
-| `make:translation-model {model}`     | Génère le modèle de traduction Eloquent.                   |
+| `make:translation-model {model}`     | Génère le modèle de traduction Eloquent. `--force` : écrase l'existant. |
 | `make:translation-model --all`       | Génère les modèles pour tous les modèles traduisibles.     |
 | `translations:migrate {model}`       | Migre les données existantes vers la table de traductions. |
 | `translations:migrate --all`         | Migre toutes les données de tous les modèles traduisibles. |
@@ -982,8 +1038,16 @@ $post->translation('es')->title;  // Uniquement 'es'
 'strict' => true,
 
 // Utilisation
-$post->title;  // RuntimeException si manquant
+$post->title;  // MissingTranslationException (extends RuntimeException) si manquant
 ```
+
+### Exceptions
+
+| Exception                                              | Quand                                                              |
+| ------------------------------------------------------ | ------------------------------------------------------------------ |
+| `DbTranslatable\Exceptions\LocaleNotAllowedException`   | Locale absente de `allowed` (étend `InvalidArgumentException`).    |
+| `DbTranslatable\Exceptions\MissingTranslationException` | Traduction manquante en mode strict (étend `RuntimeException`).    |
+| `DbTranslatable\Exceptions\LocaleNotWritableException`  | Écriture refusée par `prevent_writing_unknown_locale`.             |
 
 ---
 
@@ -1009,6 +1073,8 @@ Le cache est automatiquement invalidé lors de :
 - Sauvegarde du modèle
 - Suppression du modèle
 - Suppression de traductions
+
+Le cache n'est utilisé que lorsque les traductions ne sont pas déjà chargées (autoload désactivé, ou requête sans `with`). Les clés incluent la connexion, la table et la clé primaire. Une modification directe d'un modèle de traduction (`PostTranslation::query()->update(...)`) n'invalide pas le cache : passez par le modèle parent ou appelez `forget()`.
 
 ### Invalidation manuelle
 
@@ -1179,15 +1245,14 @@ Post::whereT('title', 'LIKE', '%Laravel%')
 
 ### 3. Eager loading des traductions
 
+Avec `'eloquent.autoload' => true` (défaut), les traductions sont chargées en une seule requête pour tout le lot de modèles (scope global `db-translatable.autoload`). Sans autoload, chargez-les explicitement :
+
 ```php
-// ✅ BON : évite N+1
+// ✅ BON : 2 requêtes au total
 $posts = Post::with('translations')->get();
 
-// ❌ MAUVAIS : N+1 queries
-$posts = Post::all();
-foreach ($posts as $post) {
-    echo $post->title;  // Query par itération
-}
+// Désactiver ponctuellement le chargement automatique
+Post::withoutGlobalScope('db-translatable.autoload')->pluck('slug');
 ```
 
 ### 4. Utiliser withLocale pour les modifications groupées
@@ -1260,7 +1325,9 @@ foreach ($posts as $post) {
 Le package utilise **Pest** + **Orchestra Testbench** :
 
 ```bash
-composer test
+composer test     # tests (Pest)
+composer lint     # vérification du style (Pint)
+composer format   # correction du style (Pint)
 ```
 
 ### Tester vos modèles
@@ -1278,6 +1345,7 @@ class PostTranslationTest extends TestCase
         $post->translation('fr')->title = 'Titre FR';
         $post->translation('en')->title = 'Title EN';
         $post->save();
+
 
         $this->assertEquals('Titre FR', $post->translation('fr')->title);
         $this->assertEquals('Title EN', $post->translation('en')->title);
@@ -1310,13 +1378,7 @@ Licence MIT. Développé par [Boule Luciole](mailto:bouleluciole@gmail.com).
 
 ## 🤝 Contribution
 
-Les contributions sont les bienvenues ! Merci de :
-
-1. Forker le projet
-2. Créer une branche (`git checkout -b feature/ma-fonctionnalite`)
-3. Commiter vos changements (`git commit -m 'Ajout de ma fonctionnalité'`)
-4. Pousser vers la branche (`git push origin feature/ma-fonctionnalite`)
-5. Ouvrir une Pull Request
+Les contributions sont les bienvenues ! Voir [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
