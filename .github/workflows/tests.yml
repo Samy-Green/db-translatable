@@ -44,6 +44,12 @@ jobs:
           extensions: pdo_sqlite, sqlite3
           coverage: none
 
+      # Laravel 11 n'a plus de correctifs de sécurité : Composer bloque son
+      # installation. On l'autorise uniquement ici, pour tester la compatibilité.
+      - name: Autoriser Laravel 11 (hors support)
+        if: matrix.laravel == '11.*'
+        run: composer config audit.block-insecure false
+
       - name: Installation des dépendances
         run: |
           composer require "illuminate/database:${{ matrix.laravel }}" "illuminate/support:${{ matrix.laravel }}" \
