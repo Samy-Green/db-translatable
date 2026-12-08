@@ -1,53 +1,75 @@
 {
-  "name": "bouleluciole/db-translatable",
-  "description": "Package de facilitation d'internationalisation database",
-  "type": "library",
-  "license": "MIT",
-  "authors": [
-    {
-      "name": "Boule Luciole",
-      "email": "bouleluciole@gmail.com"
-    }
-  ],
-  "autoload": {
-    "psr-4": {
-      "DbTranslatable\\": "src/"
+    "name": "bouleluciole/db-translatable",
+    "description": "Traductions Eloquent stockées en base de données (une table de traductions par modèle) : accès transparent, replis de locale, cache et scopes de requête dédiés.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": [
+        "laravel",
+        "eloquent",
+        "translation",
+        "translatable",
+        "i18n",
+        "localization",
+        "multilingual",
+        "database"
+    ],
+    "homepage": "https://github.com/Samy-Green/db-translatable",
+    "support": {
+        "issues": "https://github.com/Samy-Green/db-translatable/issues",
+        "source": "https://github.com/Samy-Green/db-translatable"
     },
-    "files": [
-      "src/helpers.php"
-    ]
-  },
-  "autoload-dev": {
-    "psr-4": {
-      "DbTranslatable\\Tests\\": "tests/"
-    }
-  },
-  "require": {
-    "illuminate/database": "^11.42 || ^12.0 || ^13.0",
-    "illuminate/support": "^11.42 || ^12.0 || ^13.0",
-    "php": "^8.2 || ^8.3"
-  },
-  "require-dev": {
-    "orchestra/testbench": "^11.0",
-    "pestphp/pest": "^4.1",
-    "pestphp/pest-plugin-laravel": "^4.0"
-  },
-  "extra": {
-    "laravel": {
-      "providers": [
-        "DbTranslatable\\DbTranslatableServiceProvider"
-      ]
-    }
-  },
-  "minimum-stability": "stable",
-  "prefer-stable": true,
-  "version": "0.2.4",
-  "config": {
-    "allow-plugins": {
-      "pestphp/pest-plugin": true
-    }
-  },
-  "scripts": {
-    "test": "vendor/bin/pest"
-  }
+    "authors": [
+        {
+            "name": "Boule Luciole",
+            "email": "bouleluciole@gmail.com",
+            "role": "Developer"
+        }
+    ],
+    "require": {
+        "php": "^8.2",
+        "illuminate/cache": "^11.42 || ^12.0 || ^13.0",
+        "illuminate/console": "^11.42 || ^12.0 || ^13.0",
+        "illuminate/database": "^11.42 || ^12.0 || ^13.0",
+        "illuminate/filesystem": "^11.42 || ^12.0 || ^13.0",
+        "illuminate/support": "^11.42 || ^12.0 || ^13.0"
+    },
+    "require-dev": {
+        "laravel/pint": "^1.18",
+        "orchestra/testbench": "^9.0 || ^10.0 || ^11.0",
+        "pestphp/pest": "^3.0 || ^4.0",
+        "pestphp/pest-plugin-laravel": "^3.0 || ^4.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "DbTranslatable\\": "src/"
+        },
+        "files": [
+            "src/helpers.php"
+        ]
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "DbTranslatable\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "DbTranslatable\\DbTranslatableServiceProvider"
+            ]
+        }
+    },
+    "scripts": {
+        "test": "vendor/bin/pest",
+        "format": "vendor/bin/pint",
+        "lint": "vendor/bin/pint --test"
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
 }
