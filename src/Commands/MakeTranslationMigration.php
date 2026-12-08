@@ -2,145 +2,143 @@
 
 namespace DbTranslatable\Commands;
 
+use DbTranslatable\Commands\Concerns\ResolvesTranslatableModels;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Concerns\HasUlids;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Str;
-use Illuminate\Database\Eloquent\Model;
-use DbTranslatable\Concerns\HasTranslations;
 
 /**
- * @internal
+ * Génère la migration de la table de traductions d'un modèle.
  */
 class MakeTranslationMigration extends Command
 {
-  protected $signature = 'make:translation-migration
+    use ResolvesTranslatableModels;
+
+    protected $signature = 'make:translation-migration
         {model? : Nom simple ou FQCN du modèle translatable}
-        {--all : Générer les migrations pour tous les modèles ayant le trait HasTranslations}';
+        {--all : Générer les migrations pour tous les modèles ayant le trait HasTranslations}
+        {--force : Créer la migration même si une migration existe déjà pour la table}';
 
-  protected $description = 'Créer la migration de table de traductions avec foreign key cascade';
+    protected $description = 'Créer la migration de la table de traductions (clé étrangère en cascade)';
 
-  protected Filesystem $files;
+    /**
+     * Décalage (en secondes) appliqué aux horodatages pour garder un ordre
+     * stable quand plusieurs migrations sont générées d'un coup.
+     */
+    protected int $timestampOffset = 0;
 
-  public function __construct(Filesystem $files)
-  {
-    parent::__construct();
-    $this->files = $files;
-  }
-
-  public function handle(): int
-  {
-    // Cas 1 : Traitement de tous les modèles
-    if ($this->option('all')) {
-      $this->processAllModels();
-      return self::SUCCESS;
+    public function __construct(protected Filesystem $files)
+    {
+        parent::__construct();
     }
 
-    // Cas 2 : Traitement d'un modèle unique
-    $input = $this->argument('model');
-    if (!$input) {
-      $this->error("Veuillez spécifier un modèle ou utiliser l'option --all.");
-      return self::FAILURE;
-    }
+    public function handle(): int
+    {
+        if ($this->option('all')) {
+            $count = 0;
 
-    $modelClass = $this->resolveModelClass($input);
-    if (!class_exists($modelClass)) {
-      $this->error("Le modèle {$modelClass} n'existe pas.");
-      return self::FAILURE;
-    }
+            foreach ($this->discoverTranslatableModels() as $class) {
+                $count += $this->generateForModel($class) ? 1 : 0;
+            }
 
-    return $this->generateForModel($modelClass) ? self::SUCCESS : self::FAILURE;
-  }
+            $this->info("Traitement terminé. {$count} migration(s) générée(s).");
 
-  /**
-   * Scanne le dossier Models pour trouver ceux qui utilisent HasTranslations.
-   */
-  protected function processAllModels(): void
-  {
-    $modelFiles = $this->files->allFiles(app_path('Models'));
-    $foundCount = 0;
-
-    foreach ($modelFiles as $file) {
-      $class = 'App\\Models\\' . str_replace(['/', '.php'], ['\\', ''], $file->getRelativePathname());
-
-      if (class_exists($class)) {
-        $traits = class_uses_recursive($class);
-        if (in_array(HasTranslations::class, $traits)) {
-          if ($this->generateForModel($class)) {
-            $foundCount++;
-          }
+            return self::SUCCESS;
         }
-      }
+
+        $input = $this->argument('model');
+
+        if (! $input) {
+            $this->error("Veuillez spécifier un modèle ou utiliser l'option --all.");
+
+            return self::FAILURE;
+        }
+
+        $modelClass = $this->resolveModelClass($input);
+
+        if (! $this->isTranslatableModel($modelClass)) {
+            $this->error("Le modèle {$modelClass} n'existe pas ou n'utilise pas le trait HasTranslations.");
+
+            return self::FAILURE;
+        }
+
+        return $this->generateForModel($modelClass) ? self::SUCCESS : self::FAILURE;
     }
 
-    $this->info("Traitement terminé. {$foundCount} migration(s) générée(s).");
-  }
+    /**
+     * Génère la migration pour un modèle donné.
+     */
+    protected function generateForModel(string $modelClass): bool
+    {
+        /** @var Model&\DbTranslatable\Concerns\HasTranslations $model */
+        $model = new $modelClass;
 
-  /**
-   * Logique de génération pour un modèle spécifique.
-   */
-  protected function generateForModel(string $modelClass): bool
-  {
-    /** @var Model|HasTranslations $model */
-    $model = new $modelClass;
+        $attributes = $model->getTranslatableAttributes();
 
-    if (!method_exists($model, 'getTranslatableAttributes') || empty($model->getTranslatableAttributes())) {
-      $this->warn("Le modèle {$modelClass} n'a pas de propriété \$translatable ou elle est vide.");
-      return false;
+        if ($attributes === []) {
+            $this->warn("Le modèle {$modelClass} n'a pas de propriété \$translatable ou elle est vide.");
+
+            return false;
+        }
+
+        $table = $this->translationTableFor($model);
+        $directory = database_path('migrations');
+
+        $this->files->ensureDirectoryExists($directory);
+
+        if (! $this->option('force') && $this->migrationExists($directory, $table)) {
+            if (! $this->confirm("Une migration pour la table [{$table}] semble déjà exister. En créer une nouvelle ?", false)) {
+                return false;
+            }
+        }
+
+        $timestamp = date('Y_m_d_His', time() + $this->timestampOffset++);
+        $fileName = "{$timestamp}_create_{$table}_table.php";
+
+        $this->files->put($directory.DIRECTORY_SEPARATOR.$fileName, $this->buildMigration(
+            table: $table,
+            parentTable: $model->getTable(),
+            parentKey: $model->getKeyName(),
+            foreignKeyDefinition: $this->foreignKeyDefinition($model),
+            foreignKey: $model->getTranslationForeignKey(),
+            localeColumn: $model->getLocaleColumn(),
+            columns: $this->buildColumns($attributes),
+        ));
+
+        $this->info("Migration créée : {$fileName}");
+
+        return true;
     }
 
-    // Détermination du nom de la table : prefix + singular(base) + suffix
-    $baseTable = $model->getTable();
-    $prefix = config('db-translatable.tables.prefix', '');
-    $suffix = config('db-translatable.tables.suffix', '_translations');
-    $table = $prefix . Str::singular($baseTable) . $suffix;
+    /**
+     * Définition de la colonne de clé étrangère selon le type de clé du parent.
+     */
+    protected function foreignKeyDefinition(Model $model): string
+    {
+        $foreignKey = $model->getTranslationForeignKey();
+        $traits = class_uses_recursive($model);
 
-    // Vérifier si une migration pour cette table existe déjà
-    if ($this->migrationExists($table)) {
-      if (!$this->confirm("Une migration pour la table [{$table}] semble déjà exister. En créer une nouvelle ?", false)) {
-        return false;
-      }
+        return match (true) {
+            in_array(HasUlids::class, $traits, true) => "\$table->foreignUlid('{$foreignKey}')",
+            in_array(HasUuids::class, $traits, true) => "\$table->foreignUuid('{$foreignKey}')",
+            $model->getKeyType() === 'string' => "\$table->string('{$foreignKey}')",
+            default => "\$table->foreignId('{$foreignKey}')",
+        };
     }
 
-    $foreignKey = config('db-translatable.tables.foreign_key') ?? $model->getForeignKey();
-    $localeColumn = config('db-translatable.tables.locale_column', 'locale');
-
-    // Détection du type de clé primaire du parent
-    $keyType = $model->getKeyType();
-    $isIncrementing = $model->getIncrementing();
-
-    $fkDefinition = "\$table->foreignId('{$foreignKey}')";
-    if ($keyType === 'string') {
-      $fkDefinition = "\$table->foreignUuid('{$foreignKey}')";
-    } elseif (!$isIncrementing && $keyType === 'int') {
-      $fkDefinition = "\$table->unsignedBigInteger('{$foreignKey}')";
-    }
-
-    $timestamp = date('Y_m_d_His');
-    $fileName = "{$timestamp}_create_{$table}_table.php";
-    $path = database_path("migrations/{$fileName}");
-
-    $columns = $this->buildColumns($model->getTranslatableAttributes());
-
-    $stub = $this->getStub($table, $baseTable, $fkDefinition, $foreignKey, $localeColumn, $columns, $keyType);
-
-    if (!$this->files->isDirectory(database_path('migrations'))) {
-      $this->files->makeDirectory(database_path('migrations'), 0755, true);
-    }
-
-    $this->files->put($path, $stub);
-    $this->info("Migration créée : {$fileName}");
-
-    // On attend 1s pour éviter les collisions de timestamp en mode --all
-    if ($this->option('all')) {
-      sleep(1);
-    }
-
-    return true;
-  }
-
-  protected function getStub($table, $baseTable, $fkDefinition, $foreignKey, $localeColumn, $columns, $keyType): string
-  {
-    return <<<PHP
+    protected function buildMigration(
+        string $table,
+        string $parentTable,
+        string $parentKey,
+        string $foreignKeyDefinition,
+        string $foreignKey,
+        string $localeColumn,
+        string $columns
+    ): string {
+        return <<<PHP
 <?php
 
 use Illuminate\Database\Migrations\Migration;
@@ -154,18 +152,17 @@ return new class extends Migration
         Schema::create('{$table}', function (Blueprint \$table) {
             \$table->id();
 
-            // Clé étrangère adaptée au type du parent ({$keyType})
-            {$fkDefinition}
-                ->constrained('{$baseTable}')
-                ->onUpdate('cascade')
-                ->onDelete('cascade');
+            {$foreignKeyDefinition}
+                ->references('{$parentKey}')
+                ->on('{$parentTable}')
+                ->cascadeOnUpdate()
+                ->cascadeOnDelete();
 
-            \$table->string('{$localeColumn}', 10)->index();
+            \$table->string('{$localeColumn}', 15)->index();
 
 {$columns}
 
-            \$table->unique(['{$foreignKey}', '{$localeColumn}'], '{$table}_unique_locale');
-            \$table->softDeletes(); 
+            \$table->unique(['{$foreignKey}', '{$localeColumn}']);
         });
     }
 
@@ -174,49 +171,42 @@ return new class extends Migration
         Schema::dropIfExists('{$table}');
     }
 };
+
 PHP;
-  }
-
-  protected function buildColumns(array $fields): string
-  {
-    return collect($fields)->map(function ($field) {
-      $field = Str::snake($field);
-
-      if (Str::endsWith($field, ['_at', 'date', 'time'])) {
-        return "            \$table->timestamp('{$field}')->nullable();";
-      }
-      if (Str::startsWith($field, ['is_', 'has_', 'visible'])) {
-        return "            \$table->boolean('{$field}')->default(false);";
-      }
-      if (Str::endsWith($field, ['_nb', '_count', 'price', 'amount'])) {
-        return "            \$table->integer('{$field}')->nullable();";
-      }
-      if (Str::endsWith($field, ['path', 'file', 'url', 'image', 'photo', 'value'])) {
-        return "            \$table->string('{$field}')->nullable();";
-      }
-      if (Str::endsWith($field, ['title', 'name', 'slug'])) {
-        return "            \$table->string('{$field}');";
-      }
-
-      return "            \$table->text('{$field}')->nullable();";
-    })->implode("\n");
-  }
-
-  protected function migrationExists(string $table): bool
-  {
-    $files = $this->files->files(database_path('migrations'));
-    foreach ($files as $file) {
-      if (str_contains($file->getFilename(), "create_{$table}_table")) {
-        return true;
-      }
     }
-    return false;
-  }
 
-  protected function resolveModelClass(string $input): string
-  {
-    if (class_exists($input)) return $input;
-    $candidate = "App\\Models\\{$input}";
-    return class_exists($candidate) ? $candidate : $input;
-  }
+    /**
+     * Devine un type de colonne à partir du nom de l'attribut.
+     * Toutes les colonnes sont nullables : une locale peut n'être que
+     * partiellement traduite.
+     *
+     * @param  list<string>  $fields
+     */
+    protected function buildColumns(array $fields): string
+    {
+        return collect($fields)->map(function (string $field) {
+            $field = Str::snake($field);
+
+            $definition = match (true) {
+                Str::endsWith($field, ['_at', 'date', 'time']) => "\$table->timestamp('{$field}')",
+                Str::startsWith($field, ['is_', 'has_']) => "\$table->boolean('{$field}')",
+                Str::endsWith($field, ['_nb', '_count', 'price', 'amount']) => "\$table->integer('{$field}')",
+                Str::endsWith($field, ['title', 'name', 'slug', 'path', 'file', 'url', 'image', 'photo', 'value']) => "\$table->string('{$field}')",
+                default => "\$table->text('{$field}')",
+            };
+
+            return "            {$definition}->nullable();";
+        })->implode("\n");
+    }
+
+    protected function migrationExists(string $directory, string $table): bool
+    {
+        foreach ($this->files->files($directory) as $file) {
+            if (str_contains($file->getFilename(), "create_{$table}_table")) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

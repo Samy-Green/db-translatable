@@ -6,53 +6,72 @@ use Illuminate\Database\Eloquent\Model;
 
 /**
  * Proxy permettant d'accéder à une traduction spécifique
- * sans modifier la locale globale ou celle du modèle.
- */
-
-/**
+ * sans modifier la locale globale ni celle du modèle.
+ *
  * @internal
  */
 class TranslationProxy
 {
-  public function __construct(
-    protected Model $model,
-    protected string $locale
-  ) {}
+    /**
+     * @param  Model&\DbTranslatable\Concerns\HasTranslations  $model
+     */
+    public function __construct(
+        protected Model $model,
+        protected string $locale
+    ) {}
 
-  /**
-   * Récupère l'instance réelle du modèle de traduction.
-   */
-  protected function getTranslationInstance(): Model
-  {
-    // On utilise la méthode existante de ton trait pour récupérer ou créer l'objet
-    return $this->model->getTranslationOrNew($this->locale);
-  }
+    /**
+     * Locale ciblée par ce proxy.
+     */
+    public function locale(): string
+    {
+        return $this->locale;
+    }
 
-  public function __get(string $key)
-  {
-    $useFallback = (new LocaleResolver())->useFallback(TranslationReadMode::EXPLICIT);
-    return $this->model
-      ->getTranslatedAttributeForLocale($key, $this->locale, $useFallback);
-  }
+    /**
+     * Récupère l'instance réelle du modèle de traduction (créée si absente).
+     */
+    public function model(): Model
+    {
+        return $this->model->getTranslationOrNew($this->locale);
+    }
 
-  public function __set(string $key, $value)
-  {
-    $this->model
-      ->setTranslatedAttributeForLocale($key, $value, $this->locale);
-  }
+    /**
+     * Indique si une traduction existe pour cette locale.
+     */
+    public function exists(): bool
+    {
+        return $this->model->hasLocale($this->locale);
+    }
 
-  /**
-   * Redirige les appels de méthodes (save, update, delete, touch...)
-   * vers l'instance de traduction réelle.
-   */
-  public function __call(string $method, array $arguments)
-  {
-    $translation = $this->getTranslationInstance();
+    public function __get(string $key): mixed
+    {
+        $useFallback = app(LocaleResolver::class)->useFallback(TranslationReadMode::EXPLICIT);
 
-    // On appelle la méthode sur le modèle de traduction (ex: PostTranslation)
-    $result = $translation->$method(...$arguments);
+        return $this->model->getTranslatedAttributeForLocale($key, $this->locale, $useFallback);
+    }
 
-    // Si la méthode renvoie l'instance (fluent API), on renvoie le proxy pour chaîner
-    return $result === $translation ? $this : $result;
-  }
+    public function __set(string $key, mixed $value): void
+    {
+        $this->model->setTranslatedAttributeForLocale($key, $value, $this->locale);
+    }
+
+    public function __isset(string $key): bool
+    {
+        return $this->__get($key) !== null;
+    }
+
+    /**
+     * Redirige les appels de méthodes (save, update, delete, touch...)
+     * vers l'instance de traduction réelle.
+     */
+    public function __call(string $method, array $arguments): mixed
+    {
+        $translation = $this->model();
+
+        $result = $translation->{$method}(...$arguments);
+
+        // API fluide : on renvoie le proxy pour permettre le chaînage
+        return $result === $translation ? $this : $result;
+    }
 }

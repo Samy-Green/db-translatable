@@ -2,245 +2,240 @@
 
 namespace DbTranslatable\Support;
 
+use DbTranslatable\Exceptions\LocaleNotAllowedException;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Session;
 use RuntimeException;
 
-enum TranslationReadMode: string
-{
-  case AUTO = 'auto';      // $model->title
-  case FORCED = 'forced';  // useLocale()
-  case EXPLICIT = 'explicit'; // translation('en')
-}
-
-
+/**
+ * Résolution de la locale courante et des règles de repli.
+ *
+ * Toute la configuration est lue à la volée (`config()`),
+ * ce qui permet de la modifier à l'exécution (tests, middleware...).
+ */
 class LocaleResolver
 {
-  /**
-   * Retourne la locale courante en fonction du driver configuré.
-   */
-  public function current(): string
-  {
-    $driver = config('db-translatable.locale.driver', 'static');
-    $locale = null;
+    /**
+     * Retourne la locale courante en fonction du driver configuré.
+     *
+     * Une locale fournie par le client (session, cookie) mais non autorisée
+     * par la configuration est ignorée au profit de la locale par défaut.
+     */
+    public function current(): string
+    {
+        $locale = $this->readFromDriver();
 
-    switch ($driver) {
-      case 'session':
-        $key = config('db-translatable.locale.drivers.session.key');
-        $locale = Session::get($key);
-        break;
-
-      case 'cookie':
-        $key = config('db-translatable.locale.drivers.cookie.key');
-
-        // 1. On regarde d'abord si on vient de le définir dans cette requête (file d'attente)
-        $locale = Cookie::queued($key)?->getValue();
-
-        // 2. Si non, on regarde si le navigateur nous l'a envoyé
-        if (!$locale) {
-          $locale = Cookie::get($key);
+        if ($locale !== null && ! $this->isAllowed($locale)) {
+            $locale = null;
         }
-        break;
 
-      case 'static':
-        $locale = config('db-translatable.locale.drivers.static.value');
-        break;
-    }
+        // Si le driver n'a rien renvoyé, on prend la valeur par défaut
+        $locale = $locale ?: config('db-translatable.locale.default');
 
-    // Si le driver n'a rien renvoyé, on prend la valeur par défaut
-    $locale = $locale ?: config('db-translatable.locale.default');
+        if (empty($locale)) {
+            throw new RuntimeException("La locale courante n'a pas pu être résolue !");
+        }
 
-    if (empty($locale)) {
-      throw new RuntimeException("La locale courante n'a pas pu être résolue !");
-    }
-
-    return (string) $locale;
-  }
-
-
-  /**
-   * Définit la locale courante selon le driver actif avec validation.
-   */
-  public function setCurrentLocale(string $locale): void
-  {
-    // 1. Validation : Est-ce que la locale est autorisée ?
-    $this->assertLocaleIsAllowed($locale);
-
-    $driver = config('db-translatable.locale.driver', 'static');
-
-    switch ($driver) {
-      case 'session':
-        $key = config('db-translatable.locale.drivers.session.key');
-        Session::put($key, $locale);
-        break;
-
-      case 'cookie':
-        $key = config('db-translatable.locale.drivers.cookie.key');
-        $minutes = config('db-translatable.locale.drivers.cookie.minutes', 525600);
-        Cookie::queue($key, $locale, $minutes);
-        break;
-
-      case 'static':
-        config(['db-translatable.locale.drivers.static.value' => $locale]);
-        break;
-    }
-
-    // 2. Synchronisation immédiate avec l'application Laravel
-    app()->setLocale($locale);
-  }
-
-  /**
-   * Vérifie si la locale fournie est autorisée selon la configuration.
-   */
-  public function assertLocaleIsAllowed(string $locale): void
-  {
-    $allowed = config('db-translatable.locale.allowed');
-    $allowUnknown = config('db-translatable.locale.allow_unknown', false);
-
-    // 1. Si la liste est vide ou null, on considère que tout est autorisé
-    if (empty($allowed)) {
-      return;
-    }
-
-    // 2. Si la locale est dans la liste, c'est bon
-    if (in_array($locale, $allowed)) {
-      return;
-    }
-
-    // 3. Si elle n'est pas dans la liste, on vérifie si on autorise les inconnues
-    if ($allowUnknown) {
-      return;
-    }
-
-    // 4. Sinon, exception
-    throw new \InvalidArgumentException(
-      "La locale [{$locale}] n'est pas autorisée dans la configuration (allow_unknown est à false)."
-    );
-  }
-
-  /**
-   * Résout la liste ordonnée des locales de repli.
-   */
-  public function fallbacksFor(string $currentLocale): array
-  {
-    $fallbacks = [];
-
-    // 1. Récupérer le mapping spécifique (string ou array)
-    $specific = config("db-translatable.locale.map_fallbacks.$currentLocale");
-    if ($specific) {
-      $fallbacks = array_merge($fallbacks, (array) $specific);
-    }
-
-
-    // 2. Ajouter les fallbacks globaux (string ou array)
-    $global = config('db-translatable.locale.fallback');
-    if ($global) {
-      $fallbacks = array_merge($fallbacks, (array) $global);
-    }
-
-    // 3. Nettoyage : retirer les valeurs vides, les doublons, et la locale actuelle
-    return array_values(array_unique(array_filter($fallbacks, function ($loc) use ($currentLocale) {
-      return !empty($loc) && $loc !== $currentLocale;
-    })));
-  }
-
-  /**
-   * Retourne la locale de fallback principale (pour compatibilité ascendante).
-   */
-  public function fallback(): string
-  {
-    $global = config('db-translatable.locale.fallback');
-    if (is_array($global)) {
-      return $global[0];
-    }
-    return (string) $global;
-  }
-
-  /**
-   * Indique si le mécanisme de fallback est activé
-   * pour un mode de lecture donné.
-   *
-   * Le fallback peut être configuré de deux façons :
-   *  - bool global : true / false
-   *  - tableau par mode :
-   *    [
-   *      'auto'     => true,
-   *      'forced'   => false,
-   *      'explicit' => false,
-   *    ]
-   *
-   * @param TranslationReadMode $mode
-   * @return bool
-   */
-  public function useFallback(
-    TranslationReadMode $mode = TranslationReadMode::AUTO
-  ): bool {
-    /**
-     * Récupération de la configuration brute.
-     */
-    $useFallback = config('db-translatable.locale.use_fallback');
-
-    /**
-     * Si la configuration est un tableau,
-     * on tente de lire la valeur correspondant au mode.
-     */
-    if (is_array($useFallback)) {
-      return (bool) ($useFallback[$mode->value] ?? false);
+        return (string) $locale;
     }
 
     /**
-     * Sinon, on considère que c'est une valeur globale.
+     * Définit la locale courante selon le driver actif, après validation.
+     *
+     * @throws LocaleNotAllowedException
      */
-    return (bool) $useFallback;
-  }
+    public function setCurrentLocale(string $locale): void
+    {
+        $this->assertLocaleIsAllowed($locale);
 
+        switch ($this->driver()) {
+            case 'session':
+                Session::put($this->driverKey('session'), $locale);
+                break;
 
+            case 'cookie':
+                Cookie::queue(
+                    $this->driverKey('cookie'),
+                    $locale,
+                    (int) config('db-translatable.locale.drivers.cookie.minutes', 525600)
+                );
+                break;
 
-  /**
-   * Indique si le mode strict est activé.
-   */
-  public function strict(): bool
-  {
-    return (bool) config('db-translatable.locale.strict');
-  }
+            case 'static':
+            default:
+                config(['db-translatable.locale.drivers.static.value' => $locale]);
+                break;
+        }
 
-  /**
-   * Résout la locale finale à utiliser.
-   *
-   * @param  bool  $translationExists
-   * @return string|null
-   */
-  public function resolve(bool $translationExists): ?string
-  {
-    $current = $this->current();
-
-    if ($translationExists) {
-      return $current;
+        // Synchronisation immédiate avec l'application Laravel
+        app()->setLocale($locale);
     }
 
-    if ($this->useFallback() && $this->fallback()) {
-      return $this->fallback();
+    /**
+     * Indique si une locale est autorisée par la configuration.
+     */
+    public function isAllowed(string $locale): bool
+    {
+        $allowed = config('db-translatable.locale.allowed');
+
+        // Liste vide ou nulle : tout est autorisé
+        if (empty($allowed)) {
+            return true;
+        }
+
+        if (in_array($locale, (array) $allowed, true)) {
+            return true;
+        }
+
+        return (bool) config('db-translatable.locale.allow_unknown', false);
     }
 
-    if ($this->strict()) {
-      throw new RuntimeException(
-        "Aucune traduction disponible pour la locale [{$current}]"
-      );
+    /**
+     * Vérifie si la locale fournie est autorisée selon la configuration.
+     *
+     * @throws LocaleNotAllowedException
+     */
+    public function assertLocaleIsAllowed(string $locale): void
+    {
+        if (! $this->isAllowed($locale)) {
+            throw LocaleNotAllowedException::make($locale);
+        }
     }
 
-    return null;
-  }
+    /**
+     * Résout la liste ordonnée des locales de repli pour une locale donnée
+     * (repli spécifique d'abord, puis repli global), sans doublon
+     * et sans la locale elle-même.
+     *
+     * @return list<string>
+     */
+    public function fallbacksFor(string $currentLocale): array
+    {
+        $fallbacks = array_merge(
+            (array) config("db-translatable.locale.map_fallbacks.{$currentLocale}", []),
+            (array) config('db-translatable.locale.fallback', [])
+        );
 
-  /**
-   * Lire la valeur par en cas de manquement
-   * 
-   */
-  public function getMissingValue()
-  {
-    return config('db-translatable.locale.missing_value');
-  }
-  public function setMissingValue($value)
-  {
-    return config(['db-translatable.locale.missing_value' => $value]);
-  }
+        return array_values(array_unique(array_filter(
+            $fallbacks,
+            fn ($locale) => is_string($locale) && $locale !== '' && $locale !== $currentLocale
+        )));
+    }
+
+    /**
+     * Retourne la locale de repli globale principale, ou null si aucune.
+     */
+    public function fallback(): ?string
+    {
+        $global = array_values(array_filter(
+            (array) config('db-translatable.locale.fallback', []),
+            fn ($locale) => is_string($locale) && $locale !== ''
+        ));
+
+        return $global[0] ?? null;
+    }
+
+    /**
+     * Indique si le mécanisme de repli est activé pour un mode de lecture.
+     *
+     * Le repli peut être configuré de deux façons :
+     *  - bool global : true / false
+     *  - tableau par mode : ['auto' => true, 'forced' => false, 'explicit' => false]
+     */
+    public function useFallback(TranslationReadMode $mode = TranslationReadMode::AUTO): bool
+    {
+        $useFallback = config('db-translatable.locale.use_fallback');
+
+        if (is_array($useFallback)) {
+            return (bool) ($useFallback[$mode->value] ?? false);
+        }
+
+        return (bool) $useFallback;
+    }
+
+    /**
+     * Indique si le mode strict est activé.
+     */
+    public function strict(): bool
+    {
+        return (bool) config('db-translatable.locale.strict');
+    }
+
+    /**
+     * Résout la locale finale à utiliser selon l'existence d'une traduction
+     * (locale courante, sinon repli global principal).
+     *
+     * @throws RuntimeException en mode strict si aucune locale n'est utilisable
+     */
+    public function resolve(bool $translationExists): ?string
+    {
+        $current = $this->current();
+
+        if ($translationExists) {
+            return $current;
+        }
+
+        if ($this->useFallback() && ($fallback = $this->fallback()) !== null) {
+            return $fallback;
+        }
+
+        if ($this->strict()) {
+            throw new RuntimeException("Aucune traduction disponible pour la locale [{$current}].");
+        }
+
+        return null;
+    }
+
+    /**
+     * Valeur retournée quand une traduction est absente.
+     */
+    public function getMissingValue(): mixed
+    {
+        return config('db-translatable.locale.missing_value');
+    }
+
+    /**
+     * Modifie la valeur retournée quand une traduction est absente.
+     */
+    public function setMissingValue(mixed $value): void
+    {
+        config(['db-translatable.locale.missing_value' => $value]);
+    }
+
+    /**
+     * Lit la locale brute depuis le driver configuré.
+     */
+    protected function readFromDriver(): ?string
+    {
+        $locale = match ($this->driver()) {
+            'session' => Session::get($this->driverKey('session')),
+            'cookie' => $this->readCookie(),
+            default => config('db-translatable.locale.drivers.static.value'),
+        };
+
+        return is_string($locale) && $locale !== '' ? $locale : null;
+    }
+
+    /**
+     * Lit la locale depuis les cookies : d'abord ceux mis en file d'attente
+     * pendant la requête courante, puis ceux envoyés par le navigateur.
+     */
+    protected function readCookie(): mixed
+    {
+        $key = $this->driverKey('cookie');
+
+        return Cookie::queued($key)?->getValue() ?: Cookie::get($key);
+    }
+
+    protected function driver(): string
+    {
+        return (string) config('db-translatable.locale.driver', 'static');
+    }
+
+    protected function driverKey(string $driver): string
+    {
+        $defaults = ['session' => 'translatable.locale', 'cookie' => 'translatable_locale'];
+
+        return (string) config("db-translatable.locale.drivers.{$driver}.key", $defaults[$driver] ?? $driver);
+    }
 }

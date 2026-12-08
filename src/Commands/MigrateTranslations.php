@@ -2,180 +2,154 @@
 
 namespace DbTranslatable\Commands;
 
+use DbTranslatable\Commands\Concerns\ResolvesTranslatableModels;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
-use Illuminate\Filesystem\Filesystem;
-use DbTranslatable\Concerns\HasTranslations;
-use Symfony\Component\Finder\Finder;
+use Illuminate\Database\Eloquent\Model;
+use Throwable;
 
+/**
+ * Copie les valeurs existantes des colonnes traduisibles de la table
+ * principale vers la table de traductions, pour une locale donnée.
+ */
 class MigrateTranslations extends Command
 {
-    protected $signature = 'translations:migrate 
-                            {model? : Le nom du modèle ou FQCN (ex: Article)}
-                            {--locale= : Locale cible pour les données existantes (défaut: config app)}
-                            {--all : Migrer tous les modèles utilisant le trait HasTranslations}
-                            {--force : Forcer la migration sans confirmation}';
+    use ResolvesTranslatableModels;
+
+    protected $signature = 'translations:migrate
+        {model? : Le nom du modèle ou FQCN (ex: Article)}
+        {--locale= : Locale cible pour les données existantes (défaut : locale par défaut du package)}
+        {--all : Migrer tous les modèles utilisant le trait HasTranslations}
+        {--chunk=500 : Nombre de lignes traitées par lot}
+        {--force : Forcer la migration sans confirmation}';
 
     protected $description = 'Migre les données originales vers les tables de traductions respectives';
 
-    protected Filesystem $files;
-    private string $locale;
-
-    public function __construct(Filesystem $files)
+    public function handle(): int
     {
-        parent::__construct();
-        $this->files = $files;
-    }
-
-    public function handle()
-    {
-        $this->locale = $this->option('locale') ?: config('app.locale');
+        $locale = (string) ($this->option('locale') ?: config('db-translatable.locale.default') ?: config('app.locale'));
 
         if ($this->option('all')) {
-            return $this->processAllModels();
-        }
+            $count = 0;
 
-        $modelName = $this->argument('model');
-        if (!$modelName) {
-            $this->error("Veuillez spécifier un modèle ou utiliser l'option --all.");
-            return 1;
-        }
-
-        $modelClass = $this->resolveModelClass($modelName);
-        if (!class_exists($modelClass)) {
-            $this->error("Le modèle [{$modelClass}] n'existe pas !");
-            return 1;
-        }
-
-        return $this->migrateModel($modelClass) ? 0 : 1;
-    }
-
-    /**
-     * Scanne récursivement App/Models pour trouver les classes utilisant le trait.
-     */
-    protected function processAllModels(): int
-    {
-        $path = app_path('Models');
-        if (!$this->files->isDirectory($path)) {
-            $this->error("Le dossier [{$path}] n'existe pas.");
-            return 1;
-        }
-
-        // Utilisation de Symfony Finder pour la récursivité et les fichiers .php
-        $finder = new Finder();
-        $finder->files()->in($path)->name('*.php');
-
-        $count = 0;
-        foreach ($finder as $file) {
-            // Reconstitution du namespace à partir du chemin du fichier
-            $relativePath = $file->getRelativePathname();
-            $class = 'App\\Models\\' . str_replace(['/', '.php'], ['\\', ''], $relativePath);
-
-            if (class_exists($class)) {
-                $traits = class_uses_recursive($class);
-                if (in_array(HasTranslations::class, $traits)) {
-                    $this->info("--- Analyse : {$class} ---");
-                    if ($this->migrateModel($class)) {
-                        $count++;
-                    }
-                    $this->newLine();
-                }
+            foreach ($this->discoverTranslatableModels() as $class) {
+                $this->info("--- Analyse : {$class} ---");
+                $count += $this->migrateModel($class, $locale) ? 1 : 0;
+                $this->newLine();
             }
+
+            $this->info("Migration globale terminée. {$count} modèle(s) traité(s).");
+
+            return self::SUCCESS;
         }
 
-        $this->info("Migration globale terminée. {$count} modèle(s) traité(s).");
-        return 0;
+        $input = $this->argument('model');
+
+        if (! $input) {
+            $this->error("Veuillez spécifier un modèle ou utiliser l'option --all.");
+
+            return self::FAILURE;
+        }
+
+        $modelClass = $this->resolveModelClass($input);
+
+        if (! $this->isTranslatableModel($modelClass)) {
+            $this->error("Le modèle [{$modelClass}] n'existe pas ou n'utilise pas le trait HasTranslations.");
+
+            return self::FAILURE;
+        }
+
+        return $this->migrateModel($modelClass, $locale) ? self::SUCCESS : self::FAILURE;
     }
 
     /**
-     * Migre les données d'un modèle spécifique.
+     * Migre les données d'un modèle.
      */
-    private function migrateModel(string $modelClass): bool
+    protected function migrateModel(string $modelClass, string $locale): bool
     {
         try {
-            /** @var \Illuminate\Database\Eloquent\Model|HasTranslations $instance */
+            /** @var Model&\DbTranslatable\Concerns\HasTranslations $instance */
             $instance = new $modelClass;
 
-            // Récupération dynamique via ton trait
             $translationModelClass = $instance->getTranslationModelClass();
-            if (!class_exists($translationModelClass)) {
+
+            if (! class_exists($translationModelClass)) {
                 $this->error("Le modèle de traduction [{$translationModelClass}] est introuvable. Créez-le d'abord.");
+
                 return false;
             }
 
-            $translationInstance = new $translationModelClass;
-            $translationTable = $translationInstance->getTable();
+            /** @var Model $translationModel */
+            $translationModel = new $translationModelClass;
+            $translationTable = $translationModel->getTable();
+            $connection = $translationModel->getConnection();
 
-            $parentTable = $instance->getTable();
-            $foreignKey = $instance->getTranslationForeignKey();
-            $localeColumn = config('db-translatable.tables.locale_column', 'locale');
-            $translatableFields = $instance->getTranslatableAttributes();
+            $fields = $instance->getTranslatableAttributes();
 
-            if (empty($translatableFields)) {
-                $this->warn("Aucun champ traduisible (§translatable) pour " . class_basename($modelClass));
+            if ($fields === []) {
+                $this->warn('Aucun champ traduisible ($translatable) pour '.class_basename($modelClass).'.');
+
                 return false;
             }
 
-            // Vérification DB
-            if (!DB::getSchemaBuilder()->hasTable($translationTable)) {
+            if (! $connection->getSchemaBuilder()->hasTable($translationTable)) {
                 $this->error("Table de traduction [{$translationTable}] absente de la base de données.");
+
                 return false;
             }
 
-            $total = $modelClass::count();
+            // Toutes les lignes, y compris celles masquées par des scopes globaux (SoftDeletes...)
+            $query = $modelClass::query()->withoutGlobalScopes();
+            $total = (clone $query)->count();
+
             if ($total === 0) {
-                $this->line("Table [{$parentTable}] vide. Rien à faire.");
+                $this->line("Table [{$instance->getTable()}] vide. Rien à faire.");
+
                 return false;
             }
 
-            if (!$this->option('force') && !$this->confirm("Migrer {$total} lignes de [{$parentTable}] vers [{$translationTable}] ?", true)) {
+            if (! $this->option('force') && ! $this->confirm("Migrer {$total} ligne(s) de [{$instance->getTable()}] vers [{$translationTable}] ?", true)) {
                 return false;
             }
 
-            // Migration par morceaux (Chunks) pour la performance
+            $foreignKey = $instance->getTranslationForeignKey();
+            $localeColumn = $instance->getLocaleColumn();
+            $chunk = max(1, (int) $this->option('chunk'));
+
             $bar = $this->output->createProgressBar($total);
             $bar->start();
 
-            $modelClass::chunk(200, function ($records) use ($bar, $translationTable, $foreignKey, $localeColumn, $translatableFields) {
+            $query->chunkById($chunk, function ($records) use ($bar, $connection, $translationTable, $foreignKey, $localeColumn, $fields, $locale) {
                 foreach ($records as $record) {
-                    $data = [
-                        $foreignKey => $record->getKey(),
-                        $localeColumn => $this->locale,
-                    ];
+                    $data = [];
 
-                    foreach ($translatableFields as $field) {
-                        // Crucial : getRawOriginal pour lire la valeur AVANT l'interception du trait
+                    foreach ($fields as $field) {
+                        // Valeur brute de la table principale (avant interception du trait)
                         $value = $record->getRawOriginal($field);
+
                         if ($value !== null) {
                             $data[$field] = $value;
                         }
                     }
 
-                    // On utilise updateOrInsert pour éviter les doublons si relancé
-                    DB::table($translationTable)->updateOrInsert(
-                        [$foreignKey => $record->getKey(), $localeColumn => $this->locale],
+                    // updateOrInsert : relancer la commande ne crée pas de doublon
+                    $connection->table($translationTable)->updateOrInsert(
+                        [$foreignKey => $record->getKey(), $localeColumn => $locale],
                         $data
                     );
 
                     $bar->advance();
                 }
-            });
+            }, $instance->getKeyName());
 
             $bar->finish();
             $this->newLine();
-            $this->info("✓ Migration terminée pour " . class_basename($modelClass));
+            $this->info('Migration terminée pour '.class_basename($modelClass).'.');
+
             return true;
-        } catch (\Exception $e) {
-            $this->error("Erreur sur {$modelClass} : " . $e->getMessage());
+        } catch (Throwable $e) {
+            $this->error("Erreur sur {$modelClass} : ".$e->getMessage());
+
             return false;
         }
-    }
-
-    protected function resolveModelClass(string $input): string
-    {
-        if (class_exists($input)) return $input;
-        $candidate = "App\\Models\\{$input}";
-        return class_exists($candidate) ? $candidate : $input;
     }
 }

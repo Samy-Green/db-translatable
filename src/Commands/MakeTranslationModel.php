@@ -2,127 +2,113 @@
 
 namespace DbTranslatable\Commands;
 
+use DbTranslatable\Commands\Concerns\ResolvesTranslatableModels;
 use Illuminate\Console\Command;
-use Illuminate\Support\Str;
 use Illuminate\Filesystem\Filesystem;
-use DbTranslatable\Concerns\HasTranslations;
-use ReflectionClass;
+use Illuminate\Support\Str;
 
+/**
+ * Génère la classe du modèle de traduction d'un modèle translatable.
+ */
 class MakeTranslationModel extends Command
 {
-  /**
-   * Signature avec argument optionnel (pour le mode simple)
-   * et l'option --all pour le traitement de masse.
-   */
-  protected $signature = 'make:translation-model
-                            {model? : Nom complet ou simple du modèle existant (ex: Post)}
-                            {--all : Générer les modèles de traduction pour tous les modèles ayant le trait HasTranslations}';
+    use ResolvesTranslatableModels;
 
-  protected $description = 'Créer un modèle de traduction pour un modèle translatable existant';
+    protected $signature = 'make:translation-model
+        {model? : Nom complet ou simple du modèle existant (ex: Post)}
+        {--all : Générer les modèles de traduction pour tous les modèles ayant le trait HasTranslations}
+        {--force : Écraser le modèle de traduction s\'il existe déjà}';
 
-  protected Filesystem $files;
+    protected $description = 'Créer le modèle de traduction d\'un modèle translatable existant';
 
-  public function __construct(Filesystem $files)
-  {
-    parent::__construct();
-    $this->files = $files;
-  }
-
-  public function handle()
-  {
-    // Cas 1 : Traitement de tous les modèles
-    if ($this->option('all')) {
-      $this->processAllModels();
-      return 0;
+    public function __construct(protected Filesystem $files)
+    {
+        parent::__construct();
     }
 
-    // Cas 2 : Traitement d'un modèle unique
-    $input = $this->argument('model');
-    if (!$input) {
-      $this->error("Veuillez spécifier un modèle ou utiliser l'option --all.");
-      return 1;
-    }
+    public function handle(): int
+    {
+        if ($this->option('all')) {
+            $count = 0;
 
-    $modelClass = $this->resolveModelClass($input);
-    if (!class_exists($modelClass)) {
-      $this->error("Le modèle {$input} n'existe pas.");
-      return 1;
-    }
+            foreach ($this->discoverTranslatableModels() as $class) {
+                $this->line("Traitement du modèle : {$class}");
+                $count += $this->generateForModel($class) ? 1 : 0;
+            }
 
-    $this->generateForModel($modelClass);
-    return 0;
-  }
+            $this->info("Traitement terminé. {$count} modèle(s) généré(s).");
 
-  /**
-   * Scanne le dossier Models pour trouver ceux qui utilisent HasTranslations
-   */
-  protected function processAllModels()
-  {
-    $modelFiles = $this->files->allFiles(app_path('Models'));
-    $foundCount = 0;
-
-    foreach ($modelFiles as $file) {
-      $class = 'App\\Models\\' . str_replace(['/', '.php'], ['\\', ''], $file->getRelativePathname());
-
-      if (class_exists($class)) {
-        $traits = class_uses_recursive($class);
-        if (in_array(HasTranslations::class, $traits)) {
-          $this->info("Traitement du modèle : {$class}");
-          $this->generateForModel($class);
-          $foundCount++;
+            return self::SUCCESS;
         }
-      }
+
+        $input = $this->argument('model');
+
+        if (! $input) {
+            $this->error("Veuillez spécifier un modèle ou utiliser l'option --all.");
+
+            return self::FAILURE;
+        }
+
+        $modelClass = $this->resolveModelClass($input);
+
+        if (! $this->isTranslatableModel($modelClass)) {
+            $this->error("Le modèle {$input} n'existe pas ou n'utilise pas le trait HasTranslations.");
+
+            return self::FAILURE;
+        }
+
+        return $this->generateForModel($modelClass) ? self::SUCCESS : self::FAILURE;
     }
 
-    $this->info("Traitement terminé. {$foundCount} modèle(s) analysé(s).");
-  }
+    /**
+     * Génère le modèle de traduction pour un modèle donné.
+     */
+    protected function generateForModel(string $modelClass): bool
+    {
+        /** @var \Illuminate\Database\Eloquent\Model&\DbTranslatable\Concerns\HasTranslations $model */
+        $model = new $modelClass;
 
-  /**
-   * Logique de génération pour un modèle spécifique
-   */
-  protected function generateForModel(string $modelClass)
-  {
-    $model = new $modelClass;
+        $translationClass = $model->getTranslationModelClass();
+        $className = class_basename($translationClass);
+        $namespace = Str::beforeLast($translationClass, '\\');
+        $path = $this->pathForClass($translationClass);
 
-    // 1. Déterminer le nom de la classe via la méthode du Trait
-    $translationClass = $model->getTranslationModelClass();
-    $translationClassName = class_basename($translationClass);
+        if ($this->files->exists($path) && ! $this->option('force')) {
+            if (! $this->confirm("Le modèle {$className} existe déjà. Voulez-vous l'écraser ?", false)) {
+                $this->line("Saut de {$className}.");
 
-    // 2. Déterminer le namespace et le chemin
-    $translationNamespace = Str::beforeLast($translationClass, '\\');
-    $path = app_path(str_replace(['App\\', '\\'], ['', '/'], $translationNamespace) . '/' . $translationClassName . '.php');
+                return false;
+            }
+        }
 
-    // 3. Vérification de l'existence et Override
-    if ($this->files->exists($path)) {
-      if (!$this->confirm("Le modèle {$translationClassName} existe déjà. Voulez-vous l'écraser ?", false)) {
-        $this->line("Saut de {$translationClassName}.");
-        return;
-      }
+        $table = $this->translationTableFor($model);
+
+        $fillable = collect([$model->getLocaleColumn(), ...$model->getTranslatableAttributes()])
+            ->unique()
+            ->map(fn (string $field) => "        '{$field}',")
+            ->implode("\n");
+
+        $this->files->ensureDirectoryExists(dirname($path));
+        $this->files->put($path, $this->buildModel($namespace, $className, $table, $fillable));
+
+        $this->info("Modèle créé : {$translationClass} (table : {$table})");
+
+        return true;
     }
 
-    // 4. Calcul du nom de la table : prefix + singular(base) + suffix
-    $baseTable = $model->getTable();
-    $prefix = config('db-translatable.tables.prefix', '');
-    $suffix = config('db-translatable.tables.suffix', '_translations');
+    /**
+     * Chemin du fichier d'une classe de l'application (PSR-4 sur app/).
+     */
+    protected function pathForClass(string $class): string
+    {
+        $relative = Str::after($class, $this->applicationNamespace());
 
-    // Utilisation de Str::singular sur la table de base avant d'appliquer le suffixe
-    $tableName = $prefix . Str::singular($baseTable) . $suffix;
+        return app_path(str_replace('\\', '/', $relative).'.php');
+    }
 
-    // 5. Préparation du contenu
-    $fields = implode("', '", $model->getTranslatableAttributes());
-
-    $stub = $this->getStub($translationNamespace, $translationClassName, $tableName, $fields);
-
-    // Créer le dossier si inexistant
-    $this->files->ensureDirectoryExists(dirname($path));
-    $this->files->put($path, $stub);
-
-    $this->info("Modèle créé : {$translationClass} (Table: {$tableName})");
-  }
-
-  protected function getStub($namespace, $className, $tableName, $fields): string
-  {
-    return <<<EOT
+    protected function buildModel(string $namespace, string $className, string $table, string $fillable): string
+    {
+        return <<<PHP
 <?php
 
 namespace {$namespace};
@@ -136,23 +122,16 @@ class {$className} extends Model
     /**
      * Nom de la table de traduction.
      */
-    protected \$table = '{$tableName}';
+    protected \$table = '{$table}';
 
     /**
      * Attributs assignables en masse.
      */
     protected \$fillable = [
-        'locale',
-        '{$fields}'
+{$fillable}
     ];
 }
-EOT;
-  }
 
-  protected function resolveModelClass(string $input): string
-  {
-    if (class_exists($input)) return $input;
-    $candidate = "App\\Models\\{$input}";
-    return class_exists($candidate) ? $candidate : $input;
-  }
+PHP;
+    }
 }

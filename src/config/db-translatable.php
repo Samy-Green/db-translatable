@@ -2,228 +2,155 @@
 
 return [
 
-  /*
-  |--------------------------------------------------------------------------
-  | Tables naming convention
-  |--------------------------------------------------------------------------
-  |
-  | Définit la convention de nommage des tables de traductions.
-  | Toutes les tables suivent le schéma : {prefix}{table_name}{suffix}
-  | Cela permet de générer automatiquement le nom de la table de traduction
-  | à partir du modèle principal.
-  |
-  | Exemple :
-  |   Table principale : services
-  |   Table de traduction : services_translations
-  |
-  */
-  'tables' => [
-
     /*
-    | Préfixe ajouté avant le nom de la table principale.
-    | Utile pour regrouper les tables de traduction sous un namespace SQL.
-    | Par défaut : vide
+    |--------------------------------------------------------------------------
+    | Convention de nommage des tables
+    |--------------------------------------------------------------------------
+    |
+    | Utilisée par les commandes de génération (make:translation-migration,
+    | make:translation-model). Le nom de la table de traduction suit le schéma :
+    | {prefix}{singulier(table principale)}{suffix}
+    |
+    | Exemple : table principale "services" → table de traduction "service_translations".
+    |
     */
-    'prefix' => '',
+    'tables' => [
 
-    /*
-    | Suffixe ajouté après le nom de la table principale.
-    | Très utilisé pour les traductions : "_translations".
-    */
-    'suffix' => '_translations',
+        // Préfixe ajouté avant le nom de la table principale (défaut : vide).
+        'prefix' => '',
 
-    /*
-    | Nom de la colonne contenant la locale
-    | dans la table de traduction.
-    | Exemple : 'locale' = 'fr', 'en', 'es'
-    */
-    'locale_column' => 'locale',
+        // Suffixe ajouté après le nom (singulier) de la table principale.
+        'suffix' => '_translations',
 
-    /*
-    | Nom de la clé étrangère vers la table principale
-    | Exemple : service_id
-    | Si null : Laravel déduit automatiquement (snake_case + _id)
-    */
-    'foreign_key' => null,
-  ],
+        // Nom de la colonne contenant la locale ('fr', 'en', 'es'...).
+        'locale_column' => 'locale',
 
-  /*
-  |--------------------------------------------------------------------------
-  | Locale handling
-  |--------------------------------------------------------------------------
-  |
-  | Gestion des locales : courante, fallback, modes stricts, locales autorisées.
-  | Cette section contrôle :
-  |   - Quelle langue utiliser pour lire/écrire
-  |   - Que faire si la traduction est manquante
-  |   - Quelles locales sont permises
-  |
-  */
-  'locale' => [
-
-    /*
-    | Driver utilisé pour résoudre la locale courante
-    | static | session | cookie …
-    */
-    'driver' => 'cookie',
-
-    /*
-    | Valeur par défaut si rien n’est résolu
-    */
-    'default' => config('app.locale', 'fr'),
-
-    /*
-    | Configuration spécifique aux drivers
-    */
-    'drivers' => [
-
-      'session' => [
-        'key' => 'translatable.locale',
-      ],
-
-      'cookie' => [
-        'key'    => 'translatable_locale',
-        'minutes' => 60 * 24 * 365,
-      ],
-
-      'static' => [
-        'value' => config('app.locale', 'fr'),
-      ],
-    ],
-
-
-    /*
-    | Locale(s) de fallback globale(s)
-    | Peut être une chaîne 'fr' ou un tableau ['fr', 'en']
-    */
-    'fallback' => ['en', 'fr'],
-
-    /*
-    | Fallbacks spécifiques par langue (Prioritaires)
-    | Si la langue courante est 'es', on cherchera d'abord en 'it', 
-    | puis on suivra la liste globale ci-dessus.
-    | String ou tableau
-    */
-    'map_fallbacks' => [
-      'en' => ['fr'],
-      'es' => 'fr',
+        // Clé étrangère vers la table principale, pour TOUS les modèles.
+        // null : convention Laravel ({modèle}_{clé primaire}, ex. service_id).
+        // Un modèle peut la surcharger avec la propriété $translationForeignKey.
+        'foreign_key' => null,
     ],
 
     /*
-    | Indique si le fallback doit être utilisé quand la traduction
-    | est absente. On peut définir un bool global ou un tableau
-    | par mode de lecture (auto, forced, explicit).
+    |--------------------------------------------------------------------------
+    | Gestion des locales
+    |--------------------------------------------------------------------------
+    |
+    | Quelle langue lire / écrire, que faire si une traduction manque,
+    | et quelles locales sont permises.
+    |
     */
-    'use_fallback' => [
-      'auto' => true,      // $model->title
-      'forced' => false,   // $model->useLocale('en')
-      'explicit' => false, // $model->translation('en')
+    'locale' => [
+
+        // Driver de résolution de la locale courante : static | session | cookie.
+        'driver' => 'cookie',
+
+        // Valeur par défaut si le driver ne renvoie rien (ou une locale non autorisée).
+        'default' => config('app.locale', 'fr'),
+
+        // Configuration spécifique à chaque driver.
+        'drivers' => [
+
+            'session' => [
+                'key' => 'translatable.locale',
+            ],
+
+            'cookie' => [
+                'key' => 'translatable_locale',
+                'minutes' => 60 * 24 * 365,
+            ],
+
+            'static' => [
+                'value' => config('app.locale', 'fr'),
+            ],
+        ],
+
+        // Locale(s) de repli globale(s) : chaîne 'fr' ou tableau ['en', 'fr'].
+        'fallback' => ['en', 'fr'],
+
+        // Replis spécifiques par langue (prioritaires sur les replis globaux).
+        // Exemple : pour 'es', on cherche d'abord 'fr', puis la liste globale.
+        'map_fallbacks' => [
+            'en' => ['fr'],
+            'es' => 'fr',
+        ],
+
+        // Utiliser les replis quand la traduction est absente : bool global
+        // ou tableau par mode de lecture.
+        'use_fallback' => [
+            'auto' => true,      // $model->title
+            'forced' => false,   // $model->useLocale('en')->title
+            'explicit' => false, // $model->translation('en')->title
+        ],
+
+        // Mode strict : lève MissingTranslationException quand une traduction
+        // manque (replis compris) au lieu de renvoyer `missing_value`.
+        'strict' => false,
+
+        // Locales autorisées. null = toutes.  Exemple : ['fr', 'en', 'es'].
+        // Une locale non autorisée lue depuis la session ou un cookie est ignorée.
+        'allowed' => null,
+
+        // Accepter malgré tout les locales absentes de 'allowed'.
+        'allow_unknown' => false,
+
+        // Valeur retournée quand une traduction est absente (hors mode strict).
+        'missing_value' => null,
+
+        // Interdire l'écriture dans une locale qui n'existe pas encore pour
+        // l'enregistrement (utile pour détecter des erreurs dans le code).
+        'prevent_writing_unknown_locale' => false,
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Cache
+    |--------------------------------------------------------------------------
+    |
+    | Cache des traductions, utilisé quand elles ne sont pas déjà chargées
+    | (autoload désactivé ou requête sans chargement automatique).
+    |
+    */
+    'cache' => [
 
+        'enabled' => true,
+
+        // Store Laravel à utiliser (null = store par défaut).
+        'store' => null,
+
+        // Préfixe des clés de cache.
+        'prefix' => 'db-translatable',
+
+        // Durée de vie en secondes (null = permanent).
+        'ttl' => 3600,
+    ],
 
     /*
-    | Mode strict : si activé, une exception est levée
-    | quand une traduction est manquante au lieu de retourner
-    | null ou la valeur de fallback.
+    |--------------------------------------------------------------------------
+    | Comportement Eloquent
+    |--------------------------------------------------------------------------
     */
-    'strict' => false,
+    'eloquent' => [
 
-    /*
-    | Liste des locales autorisées pour le modèle.
-    | Null = toutes les locales sont acceptées.
-    | Exemple : ['fr', 'en', 'es']
-    */
-    'allowed' => null,
+        // Chargement anticipé des traductions à chaque requête (scope global
+        // "db-translatable.autoload", une seule requête par lot de modèles).
+        'autoload' => true,
 
-    /*
-    | Autoriser les locales non listées dans 'allowed'.
-    | false = exception si locale inconnue
-    */
-    'allow_unknown' => false,
+        // Nom de la relation vers les traductions ($model->translations).
+        'relation' => 'translations',
 
-    /*
-    | Valeur retournée quand une traduction est absente
-    | Si strict = false, fallback = null
-    */
-    'missing_value' => null,
+        // Lecture dynamique des attributs traduits ($model->title).
+        'dynamic_access' => true,
 
-    /*
-    | Prévenir l’écriture si la locale utilisée est inconnue
-    | (utile pour détecter des erreurs dans le code)
-    */
-    'prevent_writing_unknown_locale' => false,
-  ],
+        // Ajouter les attributs traduits (locale courante) à toArray() / toJson().
+        'serialize_translations' => true,
 
-  /*
-  |--------------------------------------------------------------------------
-  | Cache configuration
-  |--------------------------------------------------------------------------
-  |
-  | Configuration du cache des traductions pour réduire les requêtes SQL.
-  |
-  */
-  'cache' => [
+        // Les scopes (whereT, orderByT...) suivent-ils la cascade de replis ?
+        'use_fallback_in_scopes' => false,
 
-    /*
-    | Activer ou désactiver le cache des traductions
-    */
-    'enabled' => true,
-
-    /*
-    | Nom du store Laravel à utiliser (null = store par défaut)
-    */
-    'store' => null,
-
-    /*
-    | Préfixe des clés de cache pour éviter les collisions
-    */
-    'prefix' => 'db-translatable',
-
-    /*
-    | Durée de vie du cache (en secondes)
-    | null = cache permanent
-    */
-    'ttl' => 3600,
-  ],
-
-  /*
-  |--------------------------------------------------------------------------
-  | Eloquent behavior
-  |--------------------------------------------------------------------------
-  |
-  | Comportement des modèles Eloquent utilisant le trait HasTranslations
-  |
-  */
-  'eloquent' => [
-
-    /*
-    | Chargement automatique des traductions (eager-load)
-    | à la récupération du modèle principal
-    */
-    'autoload' => true,
-
-    /*
-    | Nom de la relation utilisée pour accéder aux traductions
-    | Exemple : $model->translations
-    */
-    'relation' => 'translations',
-
-    /*
-    | Accès dynamique aux attributs traduisibles.
-    | Exemple : $model->title au lieu de $model->getTranslatedAttribute('title')
-    */
-    'dynamic_access' => true,
-
-    /*
-    | Détermine si les scopes (whereT, orderByT) doivent utiliser
-    | la cascade de fallbacks définie dans la configuration.
-    */
-    'use_fallback_in_scopes' => false,
-
-    //Permet d'ignorer certains champs lors d'accès ou modification dynamique
-    'skipped_getters' => [],
-    'skipped_setters' => ['created_at', 'updated_at', 'deleted_at'],
-  ],
+        // Attributs toujours lus / écrits sur la table principale.
+        'skipped_getters' => [],
+        'skipped_setters' => ['created_at', 'updated_at', 'deleted_at'],
+    ],
 
 ];

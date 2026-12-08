@@ -8,25 +8,25 @@ use DbTranslatable\Concerns\HasTranslations;
 
 class Post extends Model
 {
-  use HasTranslations;
-  use SoftDeletes;
+    use HasTranslations;
+    use SoftDeletes;
 
-  protected $fillable = [
-    'slug',
-    'order',
-    'title',
-    'content',
-    'nb',
-    'status',
-    'price',
-    'published_at',
-  ];
+    protected $fillable = [
+        'slug',
+        'order',
+        'title',
+        'content',
+        'nb',
+        'status',
+        'price',
+        'published_at',
+    ];
 
-  public $translatable = [
-    'title',
-    'content',
-    'nb',
-    'status',
-    'published_at',
-  ];
+    public $translatable = [
+        'title',
+        'content',
+        'nb',
+        'status',
+        'published_at',
+    ];
 }

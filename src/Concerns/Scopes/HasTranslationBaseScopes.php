@@ -57,659 +57,622 @@ use Illuminate\Database\Query\Expression;
  */
 trait HasTranslationBaseScopes
 {
-  use ConfigureScopes;
+    use ConfigureScopes;
 
-  // =========================================================
-  //  HELPERS INTERNES
-  // =========================================================
+    // =========================================================
+    //  HELPERS INTERNES
+    // =========================================================
 
-  /**
-   * Construit un closure whereExists ciblant uniquement la traduction
-   * "gagnante" (meilleure locale disponible selon l'ordre de fallback).
-   *
-   * SQL produit :
-   *   EXISTS (
-   *     SELECT 1 FROM translations
-   *     WHERE translations.foreign_key = parent.id
-   *       AND translations.locale IN ('en', 'fr', ...)
-   *       AND translations.locale = (              ← contrainte : meilleure locale seulement
-   *             SELECT locale FROM translations t_best
-   *             WHERE t_best.foreign_key = parent.id
-   *               AND t_best.locale IN ('en', 'fr', ...)
-   *             ORDER BY CASE locale WHEN 'en' THEN 1 WHEN 'fr' THEN 2 ... END ASC
-   *             LIMIT 1
-   *           )
-   *       AND <condition métier>                   ← ce que l'appelant injecte
-   *   )
-   *
-   * Grâce à la contrainte sur la locale gagnante, la condition n'est évaluée
-   * QUE sur la traduction prioritaire — et non sur n'importe quelle locale
-   * disponible (comportement incorrect de whereHas).
-   */
-  protected function buildBestTranslationExists(
-    Builder $query,
-    array $locales,
-    callable $conditionCallback
-  ): \Closure {
-    $translationTable = $this->translations()->getRelated()->getTable();
-    $foreignKey       = $this->getTranslationForeignKey();
-    $localeCol        = $this->getLocaleColumn();
-    $parentTable      = $this->getTable();
+    /**
+     * Construit un closure whereExists ciblant uniquement la traduction
+     * "gagnante" (meilleure locale disponible selon l'ordre de repli).
+     *
+     * SQL produit :
+     *   EXISTS (
+     *     SELECT * FROM translations
+     *     WHERE translations.foreign_key = parent.key
+     *       AND translations.locale IN ('en', 'fr', ...)
+     *       AND translations.locale = (              ← meilleure locale seulement
+     *             SELECT t_best.locale FROM translations AS t_best
+     *             WHERE t_best.foreign_key = parent.key
+     *               AND t_best.locale IN ('en', 'fr', ...)
+     *             ORDER BY CASE t_best.locale WHEN 'en' THEN 1 WHEN 'fr' THEN 2 ... END
+     *             LIMIT 1
+     *           )
+     *       AND <condition métier>                   ← ce que l'appelant injecte
+     *   )
+     *
+     * Grâce à la contrainte sur la locale gagnante, la condition n'est évaluée
+     * QUE sur la traduction prioritaire — et non sur n'importe quelle locale
+     * disponible (comportement de whereHas).
+     *
+     * Toutes les valeurs passent par des bindings et les identifiants par la
+     * grammaire (préfixe de tables et quoting respectés).
+     */
+    protected function buildBestTranslationExists(
+        Builder $query,
+        array $locales,
+        callable $conditionCallback
+    ): \Closure {
+        $translationTable = $this->translations()->getRelated()->getTable();
+        $foreignKey       = $this->getTranslationForeignKey();
+        $localeCol        = $this->getLocaleColumn();
+        $parentKey        = $this->getQualifiedKeyName();
 
-    // CASE WHEN pour ordonner par priorité de locale (bindings séparés)
-    $caseWhen        = '';
-    $caseBindings    = [];
-    foreach ($locales as $i => $locale) {
-      $caseWhen       .= "WHEN ? THEN " . ($i + 1) . ' ';
-      $caseBindings[]  = $locale;
-    }
-    $caseExpr     = "CASE {$localeCol} {$caseWhen}ELSE 999 END";
-    $placeholders = implode(',', array_fill(0, count($locales), '?'));
+        [$caseExpr, $caseBindings] = $this->localePriorityCase($query, "t_best.{$localeCol}", $locales);
 
-    // Bindings de la sous-requête : IN(...) puis CASE WHEN(...)
-    $subqueryBindings = array_merge($locales, $caseBindings);
+        return function ($exists) use (
+            $translationTable,
+            $foreignKey,
+            $localeCol,
+            $parentKey,
+            $locales,
+            $caseExpr,
+            $caseBindings,
+            $conditionCallback
+        ) {
+            $exists->from($translationTable)
+                ->whereColumn("{$translationTable}.{$foreignKey}", $parentKey)
+                ->whereIn("{$translationTable}.{$localeCol}", $locales);
 
-    return function ($exists) use (
-      $translationTable,
-      $foreignKey,
-      $localeCol,
-      $parentTable,
-      $locales,
-      $caseExpr,
-      $placeholders,
-      $subqueryBindings,
-      $conditionCallback
-    ) {
-      $bestLocaleSubquery = "(SELECT {$localeCol} FROM {$translationTable} t_best
-                              WHERE t_best.{$foreignKey} = {$parentTable}.id
-                              AND t_best.{$localeCol} IN ({$placeholders})
-                              ORDER BY {$caseExpr} ASC
-                              LIMIT 1)";
+            // Avec une seule locale, la contrainte de "meilleure locale" est inutile
+            if (count($locales) > 1) {
+                $exists->where("{$translationTable}.{$localeCol}", '=', function ($best) use (
+                    $translationTable,
+                    $foreignKey,
+                    $localeCol,
+                    $parentKey,
+                    $locales,
+                    $caseExpr,
+                    $caseBindings
+                ) {
+                    $best->select("t_best.{$localeCol}")
+                        ->from("{$translationTable} as t_best")
+                        ->whereColumn("t_best.{$foreignKey}", $parentKey)
+                        ->whereIn("t_best.{$localeCol}", $locales)
+                        ->orderByRaw("{$caseExpr} ASC", $caseBindings)
+                        ->limit(1);
+                });
+            }
 
-      $exists->from($translationTable)
-        ->whereColumn("{$translationTable}.{$foreignKey}", "{$parentTable}.id")
-        ->whereIn("{$translationTable}.{$localeCol}", $locales)
-        ->whereRaw("{$translationTable}.{$localeCol} = {$bestLocaleSubquery}", $subqueryBindings);
-
-      // Injection de la condition métier (where, whereNull, whereBetween…)
-      $conditionCallback($exists);
-    };
-  }
-
-  /**
-   * Point d'entrée unique pour whereExists / orWhereExists /
-   * whereNotExists / orWhereNotExists sur la traduction gagnante.
-   *
-   * Cas callable : on passe par whereHas car le callable attend un Eloquent builder,
-   * et whereExists ne fournit qu'un Query\Builder bas niveau — les scopes Eloquent
-   * ne seraient pas disponibles. Le fallback de locale ne s'applique pas aux callables
-   * (le callable est responsable de ses propres conditions).
-   *
-   * Cas colonne string : on passe par whereExists avec la sous-requête de fallback,
-   * qui garantit que la condition est évaluée UNIQUEMENT sur la locale gagnante.
-   */
-  protected function applyWhereT(
-    Builder $query,
-    array $locales,
-    callable $conditionCallback,
-    bool $or = false,
-    bool $not = false,
-    bool $isCallable = false
-  ): Builder {
-    // ── CAS CALLABLE : whereHas pour avoir le bon contexte Eloquent ──
-    if ($isCallable) {
-      $relation = $this->getTranslationsRelationName();
-      $localeCol = $this->getLocaleColumn();
-
-      $wrapper = function ($q) use ($conditionCallback, $locales, $localeCol) {
-        $conditionCallback($q);
-        $q->whereIn($localeCol, $locales);
-      };
-
-      return match (true) {
-        $not && $or => $query->orWhereDoesntHave($relation, $wrapper),
-        $not        => $query->whereDoesntHave($relation, $wrapper),
-        $or         => $query->orWhereHas($relation, $wrapper),
-        default     => $query->whereHas($relation, $wrapper),
-      };
+            // Injection de la condition métier (where, whereNull, whereBetween…)
+            $conditionCallback($exists);
+        };
     }
 
-    // ── CAS COLONNE : whereExists avec contrainte sur la locale gagnante ──
-    $closure = $this->buildBestTranslationExists($query, $locales, $conditionCallback);
+    /**
+     * Point d'entrée unique pour whereExists / orWhereExists /
+     * whereNotExists / orWhereNotExists sur la traduction gagnante.
+     *
+     * Cas callable : on passe par whereHas car le callable attend un Eloquent builder,
+     * et whereExists ne fournit qu'un Query\Builder bas niveau — les scopes Eloquent
+     * ne seraient pas disponibles. Le fallback de locale ne s'applique pas aux callables
+     * (le callable est responsable de ses propres conditions).
+     *
+     * Cas colonne string : on passe par whereExists avec la sous-requête de fallback,
+     * qui garantit que la condition est évaluée UNIQUEMENT sur la locale gagnante.
+     */
+    protected function applyWhereT(
+        Builder $query,
+        array $locales,
+        callable $conditionCallback,
+        bool $or = false,
+        bool $not = false,
+        bool $isCallable = false
+    ): Builder {
+        // ── CAS CALLABLE : whereHas pour avoir le bon contexte Eloquent ──
+        if ($isCallable) {
+            $relation = $this->getTranslationsRelationName();
+            $localeCol = $this->getLocaleColumn();
 
-    return match (true) {
-      $not && $or => $query->orWhereNotExists($closure),
-      $not        => $query->whereNotExists($closure),
-      $or         => $query->orWhereExists($closure),
-      default     => $query->whereExists($closure),
-    };
-  }
+            $wrapper = function ($q) use ($conditionCallback, $locales, $localeCol) {
+                $conditionCallback($q);
+                $q->whereIn($localeCol, $locales);
+            };
 
-  /**
-   * Normalise les arguments ($operator, $value) à la façon d'Eloquent :
-   * si $value est null, $operator est considéré comme la valeur et l'opérateur devient '='.
-   */
-  protected function normalizeTArgs($operator, $value): array
-  {
-    if (func_num_args() === 1 || $value === null) {
-      return [$operator, '='];
-    }
-    return [$value, $operator];
-  }
-
-  // =========================================================
-  //  WHERE T
-  // =========================================================
-
-  public function scopeWhereT(Builder $query, string|callable $column, $operator = null, $value = null, $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, isCallable: true);
-    }
-
-    [$value, $operator] = $this->normalizeTArgs($operator, $value);
-    return $this->applyWhereT($query, $locales, fn($q) => $q->where($column, $operator, $value));
-  }
-
-  public function scopeOrWhereT(Builder $query, string|callable $column, $operator = null, $value = null, $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
-    }
-
-    [$value, $operator] = $this->normalizeTArgs($operator, $value);
-    return $this->applyWhereT($query, $locales, fn($q) => $q->where($column, $operator, $value), or: true);
-  }
-
-  public function scopeWhereNotT(Builder $query, string|callable $column, $operator = null, $value = null, $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, not: true, isCallable: true);
-    }
-
-    [$value, $operator] = $this->normalizeTArgs($operator, $value);
-    return $this->applyWhereT($query, $locales, fn($q) => $q->where($column, $operator, $value), not: true);
-  }
-
-  public function scopeOrWhereNotT(Builder $query, string|callable $column, $operator = null, $value = null, $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, or: true, not: true, isCallable: true);
-    }
-
-    [$value, $operator] = $this->normalizeTArgs($operator, $value);
-    return $this->applyWhereT($query, $locales, fn($q) => $q->where($column, $operator, $value), or: true, not: true);
-  }
-
-  // =========================================================
-  //  WHERE NULL / NOT NULL
-  // =========================================================
-
-  public function scopeWhereNullT(Builder $query, string|callable $column, $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, isCallable: true);
-    }
-
-    return $this->applyWhereT($query, $locales, fn($q) => $q->whereNull($column));
-  }
-
-  public function scopeWhereNotNullT(Builder $query, string|callable $column, $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, isCallable: true);
-    }
-
-    return $this->applyWhereT($query, $locales, fn($q) => $q->whereNotNull($column));
-  }
-
-  public function scopeOrWhereNullT(Builder $query, string|callable $column, $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
-    }
-
-    return $this->applyWhereT($query, $locales, fn($q) => $q->whereNull($column), or: true);
-  }
-
-  public function scopeOrWhereNotNullT(Builder $query, string|callable $column, $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
-    }
-
-    return $this->applyWhereT($query, $locales, fn($q) => $q->whereNotNull($column), or: true);
-  }
-
-  // =========================================================
-  //  WHERE BETWEEN / NOT BETWEEN
-  // =========================================================
-
-  public function scopeWhereBetweenT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, isCallable: true);
-    }
-
-    return $this->applyWhereT($query, $locales, fn($q) => $q->whereBetween($column, $values));
-  }
-
-  public function scopeWhereNotBetweenT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, isCallable: true);
-    }
-
-    return $this->applyWhereT($query, $locales, fn($q) => $q->whereNotBetween($column, $values));
-  }
-
-  public function scopeOrWhereBetweenT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
-    }
-
-    return $this->applyWhereT($query, $locales, fn($q) => $q->whereBetween($column, $values), or: true);
-  }
-
-  public function scopeOrWhereNotBetweenT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-    return $query->orWhereHas(
-      $this->getTranslationsRelationName(),
-      function ($q) use ($column, $values, $locales) {
-        if (is_callable($column)) {
-          $column($q);
-        } else {
-          $q->whereNotBetween($column, $values);
+            return match (true) {
+                $not && $or => $query->orWhereDoesntHave($relation, $wrapper),
+                $not        => $query->whereDoesntHave($relation, $wrapper),
+                $or         => $query->orWhereHas($relation, $wrapper),
+                default     => $query->whereHas($relation, $wrapper),
+            };
         }
-        $q->whereIn($this->getLocaleColumn(), $locales);
-      }
-    );
-  }
 
-  // =========================================================
-  //  WHERE IN / NOT IN
-  // =========================================================
+        // ── CAS COLONNE : whereExists avec contrainte sur la locale gagnante ──
+        $closure = $this->buildBestTranslationExists($query, $locales, $conditionCallback);
 
-  public function scopeWhereInT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, isCallable: true);
+        return match (true) {
+            $not && $or => $query->orWhereNotExists($closure),
+            $not        => $query->whereNotExists($closure),
+            $or         => $query->orWhereExists($closure),
+            default     => $query->whereExists($closure),
+        };
     }
 
-    return $this->applyWhereT($query, $locales, fn($q) => $q->whereIn($column, $values));
-  }
+    // =========================================================
+    //  WHERE T
+    // =========================================================
 
-  public function scopeWhereNotInT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
+    public function scopeWhereT(Builder $query, string|callable $column, $operator = null, $value = null, $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, isCallable: true);
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, isCallable: true);
+        }
+
+        [$value, $operator] = $this->normalizeTArgs($operator, $value);
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->where($column, $operator, $value));
     }
 
-    return $this->applyWhereT($query, $locales, fn($q) => $q->whereNotIn($column, $values));
-  }
+    public function scopeOrWhereT(Builder $query, string|callable $column, $operator = null, $value = null, $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-  public function scopeOrWhereInT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
+        }
 
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
+        [$value, $operator] = $this->normalizeTArgs($operator, $value);
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->where($column, $operator, $value), or: true);
     }
 
-    return $this->applyWhereT($query, $locales, fn($q) => $q->whereIn($column, $values), or: true);
-  }
+    public function scopeWhereNotT(Builder $query, string|callable $column, $operator = null, $value = null, $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-  public function scopeOrWhereNotInT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, not: true, isCallable: true);
+        }
 
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
+        [$value, $operator] = $this->normalizeTArgs($operator, $value);
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->where($column, $operator, $value), not: true);
     }
 
-    return $this->applyWhereT($query, $locales, fn($q) => $q->whereNotIn($column, $values), or: true);
-  }
+    public function scopeOrWhereNotT(Builder $query, string|callable $column, $operator = null, $value = null, $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-  // =========================================================
-  //  WHERE LIKE
-  // =========================================================
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, or: true, not: true, isCallable: true);
+        }
 
-  public function scopeWhereLikeT(Builder $query, string|callable $column, string $value = '', ?string $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
-
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, isCallable: true);
+        [$value, $operator] = $this->normalizeTArgs($operator, $value);
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->where($column, $operator, $value), or: true, not: true);
     }
 
-    return $this->applyWhereT($query, $locales, fn($q) => $q->where($column, 'LIKE', $value));
-  }
+    // =========================================================
+    //  WHERE NULL / NOT NULL
+    // =========================================================
 
-  public function scopeOrWhereLikeT(Builder $query, string|callable $column, string $value = '', ?string $locale = null): Builder
-  {
-    $locales = $this->getLocalesForScope($locale, $query);
+    public function scopeWhereNullT(Builder $query, string|callable $column, $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-    if (is_callable($column)) {
-      return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, isCallable: true);
+        }
+
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->whereNull($column));
     }
 
-    return $this->applyWhereT($query, $locales, fn($q) => $q->where($column, 'LIKE', $value), or: true);
-  }
+    public function scopeWhereNotNullT(Builder $query, string|callable $column, $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-  // =========================================================
-  //  ORDER BY / LATEST / OLDEST
-  // =========================================================
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, isCallable: true);
+        }
 
-  public function scopeLatestT(Builder $query, string $column = 'created_at', ?string $locale = null): Builder
-  {
-    return $this->scopeOrderByT($query, $column, 'desc', $locale);
-  }
-
-  public function scopeOldestT(Builder $query, string $column = 'created_at', ?string $locale = null): Builder
-  {
-    return $this->scopeOrderByT($query, $column, 'asc', $locale);
-  }
-
-  /**
-   * Tri par colonne traduite avec support du fallback (compatible SQLite / MySQL).
-   * Utilise une sous-requête LIMIT 1 ordonnée par priorité de locale.
-   */
-  public function scopeOrderByT(Builder $query, string $column, string $direction = 'asc', ?string $locale = null): Builder
-  {
-    $locales          = $this->getLocalesForScope($locale, $query);
-    $translationTable = $this->translations()->getRelated()->getTable();
-    $foreignKey       = $this->getTranslationForeignKey();
-    $localeCol        = $this->getLocaleColumn();
-    $parentTable      = $this->getTable();
-
-    $cases = '';
-    foreach ($locales as $index => $l) {
-      $cases .= "WHEN {$localeCol} = '{$l}' THEN " . ($index + 1) . ' ';
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->whereNotNull($column));
     }
 
-    $subquery = function ($q) use ($translationTable, $foreignKey, $locales, $localeCol, $column, $parentTable, $cases) {
-      $q->select($column)
-        ->from($translationTable)
-        ->whereColumn("{$translationTable}.{$foreignKey}", "{$parentTable}.id")
-        ->whereIn("{$translationTable}.{$localeCol}", $locales)
-        ->orderByRaw("CASE {$cases} ELSE 999 END ASC")
-        ->limit(1);
-    };
+    public function scopeOrWhereNullT(Builder $query, string|callable $column, $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-    return $query->orderBy($subquery, $direction);
-  }
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
+        }
 
-  // =========================================================
-  //  GROUP BY
-  // =========================================================
-
-  /**
-   * GroupBy sur colonne traduite avec sous-requête (évite les doublons).
-   */
-  public function scopeGroupByT(Builder $query, string $column, ?string $locale = null): Builder
-  {
-    $locales          = $this->getLocalesForScope($locale, $query);
-    $table            = $this->getTable();
-    $translationTable = $this->translations()->getRelated()->getTable();
-    $foreignKey       = $this->getTranslationForeignKey();
-    $localeCol        = $this->getLocaleColumn();
-
-    $cases = '';
-    foreach ($locales as $index => $l) {
-      $cases .= "WHEN {$localeCol} = ? THEN " . ($index + 1) . ' ';
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->whereNull($column), or: true);
     }
 
-    $placeholders = implode(',', array_fill(0, count($locales), '?'));
+    public function scopeOrWhereNotNullT(Builder $query, string|callable $column, $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-    $subquerySql = "(SELECT {$column}
-                   FROM {$translationTable}
-                   WHERE {$translationTable}.{$foreignKey} = {$table}.id
-                   AND {$translationTable}.{$localeCol} IN ({$placeholders})
-                   ORDER BY CASE {$cases} ELSE 999 END ASC
-                   LIMIT 1)";
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
+        }
 
-    $bindings = array_merge($locales, $locales);
-
-    return $query->selectRaw("{$table}.*, {$subquerySql} as {$column}", $bindings)
-      ->groupBy($column);
-  }
-
-  // =========================================================
-  //  SMART SCOPES — WHERE
-  // =========================================================
-
-  /**
-   * Quand $column est un callable, on délègue toujours vers whereT :
-   * un callable opère forcément sur des colonnes de traduction.
-   * Quand $column est une string, on détecte automatiquement via isTranslatableAttribute.
-   */
-  public function scopeWhereSmart(Builder $query, string|callable $column, $operator = null, $value = null, ?string $locale = null): Builder
-  {
-    if (is_callable($column) || $this->isTranslatableAttribute($column)) {
-      return $this->scopeWhereT($query, $column, $operator, $value, $locale);
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->whereNotNull($column), or: true);
     }
 
-    return $query->where($column, $operator, $value);
-  }
+    // =========================================================
+    //  WHERE BETWEEN / NOT BETWEEN
+    // =========================================================
 
-  public function scopeWhereNotSmart(Builder $query, string|callable $column, $operator = null, $value = null, ?string $locale = null): Builder
-  {
-    if (is_callable($column) || $this->isTranslatableAttribute($column)) {
-      return $this->scopeWhereNotT($query, $column, $operator, $value, $locale);
+    public function scopeWhereBetweenT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
+
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, isCallable: true);
+        }
+
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->whereBetween($column, $values));
     }
 
-    [$value, $operator] = $this->normalizeTArgs($operator, $value);
-    return $query->whereNot($column, $operator, $value);
-  }
+    public function scopeWhereNotBetweenT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-  public function scopeOrWhereSmart(Builder $query, string|callable $column, $operator = null, $value = null, ?string $locale = null): Builder
-  {
-    if (is_callable($column) || $this->isTranslatableAttribute($column)) {
-      return $this->scopeOrWhereT($query, $column, $operator, $value, $locale);
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, isCallable: true);
+        }
+
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->whereNotBetween($column, $values));
     }
 
-    return $query->orWhere($column, $operator, $value);
-  }
+    public function scopeOrWhereBetweenT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-  // =========================================================
-  //  SMART SCOPES — WHERE NULL / NOT NULL
-  // =========================================================
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
+        }
 
-  public function scopeWhereNullSmart(Builder $query, string|callable $column, ?string $locale = null): Builder
-  {
-    if (is_callable($column) || $this->isTranslatableAttribute($column)) {
-      return $this->scopeWhereNullT($query, $column, $locale);
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->whereBetween($column, $values), or: true);
     }
 
-    return $query->whereNull($column);
-  }
+    public function scopeOrWhereNotBetweenT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-  public function scopeWhereNotNullSmart(Builder $query, string|callable $column, ?string $locale = null): Builder
-  {
-    if (is_callable($column) || $this->isTranslatableAttribute($column)) {
-      return $this->scopeWhereNotNullT($query, $column, $locale);
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
+        }
+
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->whereNotBetween($column, $values), or: true);
     }
 
-    return $query->whereNotNull($column);
-  }
+    // =========================================================
+    //  WHERE IN / NOT IN
+    // =========================================================
 
-  public function scopeOrWhereNullSmart(Builder $query, string|callable $column, ?string $locale = null): Builder
-  {
-    if (is_callable($column) || $this->isTranslatableAttribute($column)) {
-      return $this->scopeOrWhereNullT($query, $column, $locale);
+    public function scopeWhereInT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
+
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, isCallable: true);
+        }
+
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->whereIn($column, $values));
     }
 
-    return $query->orWhereNull($column);
-  }
+    public function scopeWhereNotInT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-  public function scopeOrWhereNotNullSmart(Builder $query, string|callable $column, ?string $locale = null): Builder
-  {
-    if (is_callable($column) || $this->isTranslatableAttribute($column)) {
-      return $this->scopeOrWhereNotNullT($query, $column, $locale);
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, isCallable: true);
+        }
+
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->whereNotIn($column, $values));
     }
 
-    return $query->orWhereNotNull($column);
-  }
+    public function scopeOrWhereInT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-  // =========================================================
-  //  SMART SCOPES — WHERE BETWEEN / NOT BETWEEN
-  // =========================================================
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
+        }
 
-  public function scopeWhereBetweenSmart(Builder $query, Expression|string|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    if (is_callable($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
-      return $this->scopeWhereBetweenT($query, $column, $values, $locale);
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->whereIn($column, $values), or: true);
     }
 
-    return $query->whereBetween($column, $values);
-  }
+    public function scopeOrWhereNotInT(Builder $query, string|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-  public function scopeWhereNotBetweenSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    if (is_callable($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
-      return $this->scopeWhereNotBetweenT($query, $column, $values, $locale);
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
+        }
+
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->whereNotIn($column, $values), or: true);
     }
 
-    return $query->whereNotBetween($column, $values);
-  }
+    // =========================================================
+    //  WHERE LIKE
+    // =========================================================
 
-  public function scopeOrWhereBetweenSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    if (is_callable($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
-      return $this->scopeOrWhereBetweenT($query, $column, $values, $locale);
+    public function scopeWhereLikeT(Builder $query, string|callable $column, string $value = '', ?string $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
+
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, isCallable: true);
+        }
+
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->where($column, 'LIKE', $value));
     }
 
-    return $query->orWhereBetween($column, $values);
-  }
+    public function scopeOrWhereLikeT(Builder $query, string|callable $column, string $value = '', ?string $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-  public function scopeOrWhereNotBetweenSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    if (is_callable($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
-      return $this->scopeOrWhereNotBetweenT($query, $column, $values, $locale);
+        if ($this->isScopeCallback($column)) {
+            return $this->applyWhereT($query, $locales, $column, or: true, isCallable: true);
+        }
+
+        return $this->applyWhereT($query, $locales, fn ($q) => $q->where($column, 'LIKE', $value), or: true);
     }
 
-    return $query->orWhereNotBetween($column, $values);
-  }
+    // =========================================================
+    //  ORDER BY / LATEST / OLDEST
+    // =========================================================
 
-  // =========================================================
-  //  SMART SCOPES — WHERE IN / NOT IN
-  // =========================================================
-
-  public function scopeWhereInSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    if (is_callable($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
-      return $this->scopeWhereInT($query, $column, $values, $locale);
+    public function scopeLatestT(Builder $query, string $column = 'created_at', ?string $locale = null): Builder
+    {
+        return $this->scopeOrderByT($query, $column, 'desc', $locale);
     }
 
-    return $query->whereIn($column, $values);
-  }
-
-  public function scopeWhereNotInSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    if (is_callable($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
-      return $this->scopeWhereNotInT($query, $column, $values, $locale);
+    public function scopeOldestT(Builder $query, string $column = 'created_at', ?string $locale = null): Builder
+    {
+        return $this->scopeOrderByT($query, $column, 'asc', $locale);
     }
 
-    return $query->whereNotIn($column, $values);
-  }
+    /**
+     * Tri par colonne traduite avec support des replis.
+     * Utilise une sous-requête LIMIT 1 ordonnée par priorité de locale.
+     * La direction est validée par Eloquent (asc / desc).
+     */
+    public function scopeOrderByT(Builder $query, string $column, string $direction = 'asc', ?string $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
 
-  public function scopeOrWhereInSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    if (is_callable($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
-      return $this->scopeOrWhereInT($query, $column, $values, $locale);
+        return $query->orderBy($this->translatedValueSubquery($query, $column, $locales), $direction);
     }
 
-    return $query->orWhereIn($column, $values);
-  }
+    // =========================================================
+    //  GROUP BY
+    // =========================================================
 
-  public function scopeOrWhereNotInSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
-  {
-    if (is_callable($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
-      return $this->scopeOrWhereNotInT($query, $column, $values, $locale);
+    /**
+     * GroupBy sur colonne traduite : la valeur traduite est sélectionnée
+     * via une sous-requête (alias = nom de la colonne) puis groupée.
+     */
+    public function scopeGroupByT(Builder $query, string $column, ?string $locale = null): Builder
+    {
+        $locales = $this->getLocalesForScope($locale, $query);
+
+        return $this->groupByTranslatedValue($query, $column, $locales);
     }
 
-    return $query->orWhereNotIn($column, $values);
-  }
+    /**
+     * @param list<string> $locales
+     */
+    protected function groupByTranslatedValue(Builder $query, string $column, array $locales): Builder
+    {
+        if ($query->getQuery()->columns === null) {
+            $query->select($this->getTable() . '.*');
+        }
 
-  // =========================================================
-  //  SMART SCOPES — WHERE LIKE
-  // =========================================================
-
-  public function scopeWhereLikeSmart(Builder $query, string|callable $column, string $value = '', ?string $locale = null): Builder
-  {
-    if (is_callable($column) || $this->isTranslatableAttribute($column)) {
-      return $this->scopeWhereLikeT($query, $column, $value, $locale);
+        return $query->selectSub($this->translatedValueSubquery($query, $column, $locales), $column)
+            ->groupBy($column);
     }
 
-    return $query->where($column, 'LIKE', $value);
-  }
+    // =========================================================
+    //  SMART SCOPES — WHERE
+    // =========================================================
 
-  public function scopeOrWhereLikeSmart(Builder $query, string|callable $column, string $value = '', ?string $locale = null): Builder
-  {
-    if (is_callable($column) || $this->isTranslatableAttribute($column)) {
-      return $this->scopeOrWhereLikeT($query, $column, $value, $locale);
+    /**
+     * Quand $column est un callable, on délègue toujours vers whereT :
+     * un callable opère forcément sur des colonnes de traduction.
+     * Quand $column est une string, on détecte automatiquement via isTranslatableAttribute.
+     */
+    public function scopeWhereSmart(Builder $query, string|callable $column, $operator = null, $value = null, ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || $this->isTranslatableAttribute($column)) {
+            return $this->scopeWhereT($query, $column, $operator, $value, $locale);
+        }
+
+        return $query->where($column, $operator, $value);
     }
 
-    return $query->orWhere($column, 'LIKE', $value);
-  }
+    public function scopeWhereNotSmart(Builder $query, string|callable $column, $operator = null, $value = null, ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || $this->isTranslatableAttribute($column)) {
+            return $this->scopeWhereNotT($query, $column, $operator, $value, $locale);
+        }
 
-  // =========================================================
-  //  SMART SCOPES — ORDER BY / LATEST / OLDEST / GROUP BY
-  // =========================================================
+        [$value, $operator] = $this->normalizeTArgs($operator, $value);
+        return $query->whereNot($column, $operator, $value);
+    }
 
-  public function scopeOrderBySmart(Builder $query, string $column, string $direction = 'asc', ?string $locale = null): Builder
-  {
-    return $this->isTranslatableAttribute($column)
-      ? $this->scopeOrderByT($query, $column, $direction, $locale)
-      : $query->orderBy($column, $direction);
-  }
+    public function scopeOrWhereSmart(Builder $query, string|callable $column, $operator = null, $value = null, ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || $this->isTranslatableAttribute($column)) {
+            return $this->scopeOrWhereT($query, $column, $operator, $value, $locale);
+        }
 
-  public function scopeLatestSmart(Builder $query, string $column = 'created_at', ?string $locale = null): Builder
-  {
-    return $this->isTranslatableAttribute($column)
-      ? $this->scopeLatestT($query, $column, $locale)
-      : $query->latest($column);
-  }
+        return $query->orWhere($column, $operator, $value);
+    }
 
-  public function scopeOldestSmart(Builder $query, string $column = 'created_at', ?string $locale = null): Builder
-  {
-    return $this->isTranslatableAttribute($column)
-      ? $this->scopeOldestT($query, $column, $locale)
-      : $query->oldest($column);
-  }
+    // =========================================================
+    //  SMART SCOPES — WHERE NULL / NOT NULL
+    // =========================================================
 
-  public function scopeGroupBySmart(Builder $query, string $column, ?string $locale = null): Builder
-  {
-    return $this->isTranslatableAttribute($column)
-      ? $this->scopeGroupByT($query, $column, $locale)
-      : $query->groupBy($column);
-  }
+    public function scopeWhereNullSmart(Builder $query, string|callable $column, ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || $this->isTranslatableAttribute($column)) {
+            return $this->scopeWhereNullT($query, $column, $locale);
+        }
+
+        return $query->whereNull($column);
+    }
+
+    public function scopeWhereNotNullSmart(Builder $query, string|callable $column, ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || $this->isTranslatableAttribute($column)) {
+            return $this->scopeWhereNotNullT($query, $column, $locale);
+        }
+
+        return $query->whereNotNull($column);
+    }
+
+    public function scopeOrWhereNullSmart(Builder $query, string|callable $column, ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || $this->isTranslatableAttribute($column)) {
+            return $this->scopeOrWhereNullT($query, $column, $locale);
+        }
+
+        return $query->orWhereNull($column);
+    }
+
+    public function scopeOrWhereNotNullSmart(Builder $query, string|callable $column, ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || $this->isTranslatableAttribute($column)) {
+            return $this->scopeOrWhereNotNullT($query, $column, $locale);
+        }
+
+        return $query->orWhereNotNull($column);
+    }
+
+    // =========================================================
+    //  SMART SCOPES — WHERE BETWEEN / NOT BETWEEN
+    // =========================================================
+
+    public function scopeWhereBetweenSmart(Builder $query, Expression|string|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
+            return $this->scopeWhereBetweenT($query, $column, $values, $locale);
+        }
+
+        return $query->whereBetween($column, $values);
+    }
+
+    public function scopeWhereNotBetweenSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
+            return $this->scopeWhereNotBetweenT($query, $column, $values, $locale);
+        }
+
+        return $query->whereNotBetween($column, $values);
+    }
+
+    public function scopeOrWhereBetweenSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
+            return $this->scopeOrWhereBetweenT($query, $column, $values, $locale);
+        }
+
+        return $query->orWhereBetween($column, $values);
+    }
+
+    public function scopeOrWhereNotBetweenSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
+            return $this->scopeOrWhereNotBetweenT($query, $column, $values, $locale);
+        }
+
+        return $query->orWhereNotBetween($column, $values);
+    }
+
+    // =========================================================
+    //  SMART SCOPES — WHERE IN / NOT IN
+    // =========================================================
+
+    public function scopeWhereInSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
+            return $this->scopeWhereInT($query, $column, $values, $locale);
+        }
+
+        return $query->whereIn($column, $values);
+    }
+
+    public function scopeWhereNotInSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
+            return $this->scopeWhereNotInT($query, $column, $values, $locale);
+        }
+
+        return $query->whereNotIn($column, $values);
+    }
+
+    public function scopeOrWhereInSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
+            return $this->scopeOrWhereInT($query, $column, $values, $locale);
+        }
+
+        return $query->orWhereIn($column, $values);
+    }
+
+    public function scopeOrWhereNotInSmart(Builder $query, string|Expression|callable $column, array $values = [], ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || (is_string($column) && $this->isTranslatableAttribute($column))) {
+            return $this->scopeOrWhereNotInT($query, $column, $values, $locale);
+        }
+
+        return $query->orWhereNotIn($column, $values);
+    }
+
+    // =========================================================
+    //  SMART SCOPES — WHERE LIKE
+    // =========================================================
+
+    public function scopeWhereLikeSmart(Builder $query, string|callable $column, string $value = '', ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || $this->isTranslatableAttribute($column)) {
+            return $this->scopeWhereLikeT($query, $column, $value, $locale);
+        }
+
+        return $query->where($column, 'LIKE', $value);
+    }
+
+    public function scopeOrWhereLikeSmart(Builder $query, string|callable $column, string $value = '', ?string $locale = null): Builder
+    {
+        if ($this->isScopeCallback($column) || $this->isTranslatableAttribute($column)) {
+            return $this->scopeOrWhereLikeT($query, $column, $value, $locale);
+        }
+
+        return $query->orWhere($column, 'LIKE', $value);
+    }
+
+    // =========================================================
+    //  SMART SCOPES — ORDER BY / LATEST / OLDEST / GROUP BY
+    // =========================================================
+
+    public function scopeOrderBySmart(Builder $query, string $column, string $direction = 'asc', ?string $locale = null): Builder
+    {
+        return $this->isTranslatableAttribute($column)
+            ? $this->scopeOrderByT($query, $column, $direction, $locale)
+            : $query->orderBy($column, $direction);
+    }
+
+    public function scopeLatestSmart(Builder $query, string $column = 'created_at', ?string $locale = null): Builder
+    {
+        return $this->isTranslatableAttribute($column)
+            ? $this->scopeLatestT($query, $column, $locale)
+            : $query->latest($column);
+    }
+
+    public function scopeOldestSmart(Builder $query, string $column = 'created_at', ?string $locale = null): Builder
+    {
+        return $this->isTranslatableAttribute($column)
+            ? $this->scopeOldestT($query, $column, $locale)
+            : $query->oldest($column);
+    }
+
+    public function scopeGroupBySmart(Builder $query, string $column, ?string $locale = null): Builder
+    {
+        return $this->isTranslatableAttribute($column)
+            ? $this->scopeGroupByT($query, $column, $locale)
+            : $query->groupBy($column);
+    }
 }

@@ -7,16 +7,16 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class PostTranslation extends Model
 {
-  // use SoftDeletes;
+    // use SoftDeletes;
 
-  public $timestamps = true;
+    public $timestamps = true;
 
-  protected $fillable = [
-    'locale',
-    'title',
-    'content',
-    'nb',
-    'status',
-    'published_at',
-  ];
+    protected $fillable = [
+        'locale',
+        'title',
+        'content',
+        'nb',
+        'status',
+        'published_at',
+    ];
 }

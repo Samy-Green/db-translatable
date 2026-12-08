@@ -2,143 +2,206 @@
 
 namespace DbTranslatable\Concerns\Scopes;
 
+use DbTranslatable\Support\ScopeState;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Configuration des scopes
- * 
- * @method \Illuminate\Database\Eloquent\Builder forLocale(?string $locale, ?callable $callback = null, bool $reset = false)
- * @method \Illuminate\Database\Eloquent\Builder withoutFallbacks(?callable $callback = null, bool $reset = false)
- * @method \Illuminate\Database\Eloquent\Builder withFallbacks(null|string|array $locales = null, ?callable $callback = null, bool $reset = false)
+ * Options de traduction propres à une requête et outils communs aux scopes.
+ *
+ * @method static \Illuminate\Database\Eloquent\Builder forLocale(?string $locale, ?callable $callback = null, bool $reset = false)
+ * @method static \Illuminate\Database\Eloquent\Builder withoutFallbacks(?callable $callback = null, bool $reset = false)
+ * @method static \Illuminate\Database\Eloquent\Builder withFallbacks(null|string|array $locales = null, ?callable $callback = null, bool $reset = false)
  *
  * @internal
  */
 trait ConfigureScopes
 {
-  /**
-   * Configure the model's default scopes.
-   *
-   * @return void
-   */
-  protected function configureScopes(): void
-  {
-    //
-  }
+    /**
+     * Définit la locale de référence pour cette requête uniquement.
+     */
+    public function scopeForLocale(Builder $query, ?string $locale, ?callable $callback = null, bool $reset = false): Builder
+    {
+        if ($locale !== null) {
+            $this->localeResolver()->assertLocaleIsAllowed($locale);
+        }
 
-  /**
-   * Définit la locale de référence pour cette requête uniquement.
-   * @param Builder&object{_queryLocale?: bool} $query
-   */
-  public function scopeForLocale(Builder $query, ?string $locale, ?callable $callback = null, bool $reset = false): Builder
-  {
-    if ($locale !== null) {
-      db_translatable()->assertLocaleIsAllowed($locale);
+        return $this->withScopeState($query, ['locale' => $locale], $callback, $reset);
     }
 
-    // 1. On sauvegarde l'ancienne valeur pour le reset
-    $previousLocale = property_exists($query, '_queryLocale') ? $query->_queryLocale : null;
-
-    // 2. On applique la nouvelle locale
-    $query->_queryLocale = $locale;
-
-    if ($callback) {
-      $callback($query);
-
-      // 3. Si reset est vrai, on restaure l'état précédent
-      if ($reset) {
-        $query->_queryLocale = $previousLocale;
-      }
+    /**
+     * Désactive les replis pour cette requête uniquement.
+     */
+    public function scopeWithoutFallbacks(Builder $query, ?callable $callback = null, bool $reset = false): Builder
+    {
+        return $this->withScopeState($query, ['fallback' => false, 'fallback_locales' => null], $callback, $reset);
     }
 
-    return $query;
-  }
-
-
-  /**
-   * Désactive les fallbacks pour cette requête uniquement.
-   * @param Builder&object{_enableFallback?: bool,_disableFallback?: bool,_fallbackLocales?: null|string|array} $query
-   */
-  public function scopeWithoutFallbacks(Builder $query, ?callable $callback = null, bool $reset = false): Builder
-  {
-    // Sauvegarde de l'état précédent
-    $prevDisable = property_exists($query, '_disableFallback') ? $query->_disableFallback : null;
-    $prevEnable = property_exists($query, '_enableFallback') ? $query->_enableFallback : null;
-
-    $query->_disableFallback = true;
-    $query->_enableFallback = false;
-
-    if ($callback) {
-      $callback($query);
-
-      if ($reset) {
-        $query->_disableFallback = $prevDisable;
-        $query->_enableFallback = $prevEnable;
-      }
+    /**
+     * Active les replis pour cette requête uniquement,
+     * éventuellement avec une liste de locales de repli explicite.
+     */
+    public function scopeWithFallbacks(Builder $query, null|string|array $locales = null, ?callable $callback = null, bool $reset = false): Builder
+    {
+        return $this->withScopeState($query, [
+            'fallback' => true,
+            'fallback_locales' => $locales !== null ? array_values((array) $locales) : null,
+        ], $callback, $reset);
     }
 
-    return $query;
-  }
+    /**
+     * Applique un état à la requête ; avec $reset, l'état précédent est
+     * restauré après l'exécution du callback.
+     *
+     * @param  array<string, mixed>  $state
+     */
+    protected function withScopeState(Builder $query, array $state, ?callable $callback, bool $reset): Builder
+    {
+        $previous = ScopeState::all($query);
 
-  /**
-   * Active les fallbacks pour cette requête uniquement.
-   * @param Builder&object{_enableFallback?: bool,_disableFallback?: bool,_fallbackLocales?: null|string|array} $query
-   */
-  public function scopeWithFallbacks(Builder $query, null|string|array $locales = null, ?callable $callback = null, bool $reset = false): Builder
-  {
-    // Sauvegarde de l'état précédent
-    $prevDisable = property_exists($query, '_disableFallback') ? $query->_disableFallback : null;
-    $prevEnable = property_exists($query, '_enableFallback') ? $query->_enableFallback : null;
-    $prevLocales = property_exists($query, '_fallbackLocales') ? $query->_fallbackLocales : null;
+        ScopeState::set($query, $state);
 
-    $query->_enableFallback = true;
-    $query->_disableFallback = false;
-    $query->_fallbackLocales = $locales !== null ? (array) $locales : null;
+        if ($callback) {
+            $callback($query);
 
-    if ($callback) {
-      $callback($query);
+            if ($reset) {
+                ScopeState::replace($query, $previous);
+            }
+        }
 
-      if ($reset) {
-        $query->_enableFallback = $prevEnable;
-        $query->_disableFallback = $prevDisable;
-        $query->_fallbackLocales = $prevLocales;
-      }
+        return $query;
     }
 
-    return $query;
-  }
+    /**
+     * Locales à interroger, par ordre de priorité.
+     *
+     * Locale de base : paramètre explicite > forLocale() > locale courante.
+     * Replis : withoutFallbacks() / withFallbacks() > `use_fallback_in_scopes`.
+     *
+     * @return list<string>
+     */
+    protected function getLocalesForScope(?string $locale, ?Builder $query = null): array
+    {
+        $current = $this->getScopeBaseLocale($locale, $query);
 
-  protected function getLocalesForScope(?string $locale, ?Builder $query = null): array
-  {
+        $fallback = $query !== null && ScopeState::has($query, 'fallback')
+            ? (bool) ScopeState::get($query, 'fallback')
+            : (bool) config('db-translatable.eloquent.use_fallback_in_scopes', false);
 
-    // 1. Déterminer la locale de base
-    // Priorité : queryWithLocale() > paramètre $locale > Resolver global
-    $current = ($query && isset($query->_queryLocale))
-      ? $query->_queryLocale
-      : ($locale ?? $this->localeResolver()->current());
+        if (! $fallback) {
+            return [$current];
+        }
 
-    if ($locale !== null) {
-      db_translatable()->assertLocaleIsAllowed($locale);
+        $fallbacks = ($query !== null ? ScopeState::get($query, 'fallback_locales') : null)
+            ?? $this->localeResolver()->fallbacksFor($current);
+
+        return array_values(array_unique(array_merge([$current], $fallbacks)));
     }
 
-    // 2. Gestion stricte du "Sans Fallback"
-    if ($query && isset($query->_disableFallback) && $query->_disableFallback === true) {
-      return [$current];
+    /**
+     * Locale de base d'un scope (sans replis).
+     */
+    protected function getScopeBaseLocale(?string $locale, ?Builder $query = null): string
+    {
+        if ($locale !== null) {
+            $this->localeResolver()->assertLocaleIsAllowed($locale);
+
+            return $locale;
+        }
+
+        return ($query !== null ? ScopeState::get($query, 'locale') : null)
+            ?? $this->localeResolver()->current();
     }
 
-    // 3. Gestion forcée du "Avec Fallback"
-    if ($query && isset($query->_enableFallback) && $query->_enableFallback === true) {
-      $fallbacks = $query->_fallbackLocales ?? $this->localeResolver()->fallbacksFor($current);
-      return array_unique(array_merge([$current], $fallbacks));
+    /**
+     * Un "callable" de colonne est une closure (ou un callable non textuel).
+     * Une chaîne n'est JAMAIS considérée comme un callable : sans cela, une
+     * colonne nommée `date`, `key`, `link`, `max`... était exécutée comme
+     * fonction PHP au lieu d'être filtrée.
+     */
+    protected function isScopeCallback(mixed $column): bool
+    {
+        return ! is_string($column) && is_callable($column);
     }
 
-    // 4. Comportement par défaut (Config)
-    if (!config('db-translatable.eloquent.use_fallback_in_scopes', false)) {
-      return [$current];
+    /**
+     * Transmet les options de traduction d'une requête à une sous-requête
+     * imbriquée (where(function ($q) { ... })).
+     */
+    protected function inheritScopeState(Builder $from, Builder $to): Builder
+    {
+        ScopeState::inherit($from, $to);
+
+        return $to;
     }
 
-    return array_unique(array_merge(
-      [$current],
-      $this->localeResolver()->fallbacksFor($current)
-    ));
-  }
+    /**
+     * Normalise ($operator, $value) à la façon d'Eloquent : si $value est
+     * null et que $operator n'est pas un opérateur, $operator est la valeur.
+     *
+     * @return array{0: mixed, 1: string}
+     */
+    protected function normalizeTArgs(mixed $operator, mixed $value): array
+    {
+        if ($value === null && ! $this->isScopeOperator($operator)) {
+            return [$operator, '='];
+        }
+
+        return [$value, $operator];
+    }
+
+    protected function isScopeOperator(mixed $operator): bool
+    {
+        return is_string($operator) && in_array(strtolower($operator), [
+            '=', '<', '>', '<=', '>=', '<>', '!=', '<=>', 'like', 'like binary', 'not like', 'ilike',
+            'not ilike', 'rlike', 'not rlike', 'regexp', 'not regexp', '&', '|', '^', '<<', '>>', '&~',
+            '~', '~*', '!~', '!~*', 'similar to', 'not similar to',
+        ], true);
+    }
+
+    /**
+     * Expression SQL ordonnant les locales par priorité (CASE ... END) et ses bindings.
+     *
+     * @param  list<string>  $locales
+     * @return array{0: string, 1: list<string>}
+     */
+    protected function localePriorityCase(Builder $query, string $qualifiedLocaleColumn, array $locales): array
+    {
+        $column = $query->getQuery()->getGrammar()->wrap($qualifiedLocaleColumn);
+
+        $cases = '';
+        foreach (array_values($locales) as $index => $locale) {
+            $cases .= 'WHEN ? THEN '.($index + 1).' ';
+        }
+
+        return ["CASE {$column} {$cases}ELSE ".(count($locales) + 1).' END', array_values($locales)];
+    }
+
+    /**
+     * Sous-requête renvoyant la valeur d'une colonne traduite pour la
+     * meilleure locale disponible (ordre de priorité de $locales).
+     *
+     * @param  list<string>  $locales
+     */
+    protected function translatedValueSubquery(Builder $query, string $column, array $locales): \Closure
+    {
+        $translationTable = $this->translations()->getRelated()->getTable();
+        $foreignKey = $this->getTranslationForeignKey();
+        $localeColumn = $this->getLocaleColumn();
+        $parentKey = $this->getQualifiedKeyName();
+
+        [$case, $bindings] = $this->localePriorityCase($query, "{$translationTable}.{$localeColumn}", $locales);
+
+        return function ($sub) use ($translationTable, $foreignKey, $localeColumn, $parentKey, $column, $locales, $case, $bindings) {
+            $sub->select("{$translationTable}.{$column}")
+                ->from($translationTable)
+                ->whereColumn("{$translationTable}.{$foreignKey}", $parentKey)
+                ->whereIn("{$translationTable}.{$localeColumn}", $locales);
+
+            if (count($locales) > 1) {
+                $sub->orderByRaw("{$case} ASC", $bindings);
+            }
+
+            $sub->limit(1);
+        };
+    }
 }

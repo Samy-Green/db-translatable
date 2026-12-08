@@ -6,21 +6,21 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-  public function up(): void
-  {
-    Schema::create('posts', function (Blueprint $table) {
-      $table->id();
-      $table->string('slug')->unique();
-      $table->integer('order')->default(0);
-      $table->float('price')->nullable();
+    public function up(): void
+    {
+        Schema::create('posts', function (Blueprint $table) {
+            $table->id();
+            $table->string('slug')->unique();
+            $table->integer('order')->default(0);
+            $table->float('price')->nullable();
 
-      $table->softDeletes();  // pour SoftDeletes
-      $table->timestamps();
-    });
-  }
+            $table->softDeletes();  // pour SoftDeletes
+            $table->timestamps();
+        });
+    }
 
-  public function down(): void
-  {
-    Schema::dropIfExists('posts');
-  }
+    public function down(): void
+    {
+        Schema::dropIfExists('posts');
+    }
 };
